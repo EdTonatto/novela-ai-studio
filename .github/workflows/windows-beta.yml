@@ -1,0 +1,93 @@
+name: Windows Beta installer
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'backend/**'
+      - 'frontend/**'
+      - 'scripts/build-backend.py'
+      - 'scripts/smoke-backend.py'
+      - '.github/workflows/windows-beta.yml'
+permissions:
+  contents: write
+concurrency:
+  group: windows-beta-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - name: Install backend and packaging dependencies
+        run: python -m pip install -r backend/requirements.txt "pyinstaller>=6.12,<7"
+      - name: Backend tests
+        working-directory: backend
+        run: python -m unittest discover -s tests -v
+      - name: Package and smoke-test Python backend
+        run: |
+          python scripts/build-backend.py
+          python scripts/smoke-backend.py
+      - name: Frontend dependencies
+        working-directory: frontend
+        run: npm ci
+      - name: Build Windows NSIS installer
+        working-directory: frontend
+        run: npm run tauri -- build --target x86_64-pc-windows-msvc --config src-tauri/tauri.release.conf.json
+      - name: Install smoke test (silent, current user)
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem frontend/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe | Select-Object -First 1
+          if (!$installer) { throw "NSIS installer not found" }
+          $installDir = Join-Path $env:RUNNER_TEMP "NovelaAI-Smoke"
+          $p = Start-Process -FilePath $installer.FullName -ArgumentList "/S", "/D=$installDir" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Installer exited $($p.ExitCode)" }
+          $installed = Join-Path $installDir "backend/novela-backend.exe"
+          if (!(Test-Path $installed)) { throw "Installed backend missing: $installed" }
+          foreach ($name in @("visual_blender.py","model_import.py","blender_import.py")) {
+            if (!(Test-Path (Join-Path $installDir "backend/_internal/novela/$name"))) { throw "Installed resource missing: $name" }
+          }
+          # Launch the installed backend itself, not merely the pre-install artifact.
+          $staged = "frontend/src-tauri/backend-bundle"
+          Rename-Item $staged "backend-bundle-original"
+          try {
+            Copy-Item (Join-Path $installDir "backend") $staged -Recurse
+            python scripts/smoke-backend.py
+            if ($LASTEXITCODE -ne 0) { throw "Installed backend smoke failed" }
+          } finally {
+            Remove-Item $staged -Recurse -Force -ErrorAction SilentlyContinue
+            Rename-Item "frontend/src-tauri/backend-bundle-original" "backend-bundle"
+          }
+      - name: Prepare release artifacts
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force release | Out-Null
+          $installer = Get-ChildItem frontend/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe | Select-Object -First 1
+          Copy-Item $installer.FullName release/Novela-AI-Studio-Windows-x64-Setup.exe
+          $hash = (Get-FileHash release/Novela-AI-Studio-Windows-x64-Setup.exe -Algorithm SHA256).Hash.ToLower()
+          "$hash  Novela-AI-Studio-Windows-x64-Setup.exe" | Set-Content release/SHA256SUMS.txt -Encoding ascii
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Novela-AI-Studio-Windows-x64
+          path: release/*
+          if-no-files-found: error
+      - name: Publish unsigned Beta prerelease
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $version = (Get-Content frontend/package.json | ConvertFrom-Json).version
+          $tag = "v$version-beta.${{ github.run_number }}.${{ github.run_attempt }}"
+          gh release create $tag release/Novela-AI-Studio-Windows-x64-Setup.exe release/SHA256SUMS.txt --target "${{ github.sha }}" --prerelease --title "Novela AI Studio $version Beta (Windows x64)" --notes "Unsigned Beta. Python backend included; Blender and FFmpeg installed separately via Configuração. Windows installer and bundled backend smoke-tested in CI; full GUI and paid providers require local validation."
+          if ($LASTEXITCODE -ne 0) { throw "Release publication failed" }

@@ -1,3 +1,4 @@
+import {studioFetch} from "./client";
 import {useEffect,useRef,useState} from "react";
 type Settings={fps:24|30|60;line_gap_ms:number;lead_ms:number;tail_ms:number;words_per_caption:number;estimated_wpm:number;scene_seconds:Record<string,number>};
 type Scene={id:string;stage:string;location:string;visual_direction:string;start_ms:number;end_ms:number;duration_ms:number;requested_ms:number;frame_start:number;frame_end:number;line_keys:string[]};
@@ -20,7 +21,7 @@ export default function TimelinePanel({project,api,baseUrl}:Props){
  useEffect(()=>{void reload();return()=>{if(previewRef.current)URL.revokeObjectURL(previewRef.current)}},[project.id]);
  function change<K extends keyof Settings>(key:K,value:Settings[K]){if(settings){setSettings({...settings,[key]:value});setDirty(true)}}
  function save(){if(!plan||!settings)return;return run("Recalculando…",async()=>apply(await api(path+"/settings",{method:"PUT",body:JSON.stringify({revision:plan.revision,settings_version:plan.settings_version,settings})})))}
- async function download(fmt:string,play=false){if(!plan)return;return run(play?"Montando prévia de áudio…":"Preparando arquivo…",async()=>{const res=await fetch(baseUrl+"/api"+path+"/download/"+fmt+"?plan_id="+plan.plan_id);if(!res.ok){const data=await res.json();throw new Error(data.detail||"Falha na exportação")}const blob=await res.blob(),url=URL.createObjectURL(blob);if(play){clearPreview();previewRef.current=url;setPreview(url)}else{const a=document.createElement("a");a.href=url;a.download="novela-timeline"+((!plan.audio_complete||plan.estimated_caption_lines)&&fmt!=="zip"?"-draft":"")+"."+fmt;a.click();setTimeout(()=>URL.revokeObjectURL(url),2000)}})}
+ async function download(fmt:string,play=false){if(!plan)return;return run(play?"Montando prévia de áudio…":"Preparando arquivo…",async()=>{const res=await studioFetch(baseUrl+"/api"+path+"/download/"+fmt+"?plan_id="+plan.plan_id);if(!res.ok){const data=await res.json();throw new Error(data.detail||"Falha na exportação")}const blob=await res.blob(),url=URL.createObjectURL(blob);if(play){clearPreview();previewRef.current=url;setPreview(url)}else{const a=document.createElement("a");a.href=url;a.download="novela-timeline"+((!plan.audio_complete||plan.estimated_caption_lines)&&fmt!=="zip"?"-draft":"")+"."+fmt;a.click();setTimeout(()=>URL.revokeObjectURL(url),2000)}})}
  function seek(t:number){setPosition(t);if(audio.current)audio.current.currentTime=t/1000}
  const scene=plan?.scenes.find(s=>s.id===selected);
  const current=plan?.scenes.find(s=>position>=s.start_ms&&position<s.end_ms);

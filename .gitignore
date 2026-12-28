@@ -13,3 +13,10 @@ data/
 *.log
 
 .test-build/
+
+# Generated desktop packaging resources
+frontend/src-tauri/backend-bundle/
+frontend/src-tauri/backend-build/
+frontend/src-tauri/backend-bundle-original/
+frontend/src-tauri/icons/
+release/

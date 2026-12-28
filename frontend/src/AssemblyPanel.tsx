@@ -1,3 +1,4 @@
+import {studioFetch} from "./client";
 import {useEffect,useState} from "react";
 type Asset={id:string;name:string;duration:number};
 type Source={id:string;quality:string;created_at:string};
@@ -20,10 +21,10 @@ export default function AssemblyPanel({project,api,baseUrl}:Props){
  useEffect(()=>{void refresh();const timer=setInterval(()=>refreshJobs().catch(()=>{}),2000);return()=>clearInterval(timer)},[project.id]);
  function update<K extends keyof Mix>(key:K,value:Mix[K]){setMix(old=>({...old,[key]:value}))}
  function fx(i:number,key:keyof Effect,value:string|number){setMix(old=>({...old,effects:old.effects.map((e,n)=>n===i?{...e,[key]:value}:e)}))}
- function upload(file:File){return guard("Importando áudio…",async()=>{const res=await fetch(baseUrl+"/api"+path+"/assets?name="+encodeURIComponent(file.name),{method:"POST",headers:{"X-Novela-Client":"studio","Content-Type":"application/octet-stream"},body:file});const data=await res.json();if(!res.ok)throw new Error(typeof data.detail==="string"?data.detail:JSON.stringify(data.detail));await refreshState();setAssetPick(data.id)})}
+ function upload(file:File){return guard("Importando áudio…",async()=>{const res=await studioFetch(baseUrl+"/api"+path+"/assets?name="+encodeURIComponent(file.name),{method:"POST",headers:{"X-Novela-Client":"studio","Content-Type":"application/octet-stream"},body:file});const data=await res.json();if(!res.ok)throw new Error(typeof data.detail==="string"?data.detail:JSON.stringify(data.detail));await refreshState();setAssetPick(data.id)})}
  function start(){if(!state)return;return guard("Iniciando montagem…",async()=>{await api(path+"/jobs",{method:"POST",body:JSON.stringify({plan_id:state.plan_id,visual_job_id:source,mix:{...mix,sound_plan_id:mix.sound_mode==="adaptive"?sound?.sound_plan_id:null}})});await refreshJobs()})}
  function cancel(j:Job){return guard("Cancelando…",async()=>{await api(path+"/jobs/"+j.id+"/cancel",{method:"POST"});await refreshJobs()})}
- function load(j:Job){return guard("Carregando ajustes…",async()=>{const res=await fetch(artifact(j,"manifest"));if(!res.ok)throw new Error("Manifesto não encontrado.");const data=await res.json();setMix({...initial,sound_mode:"manual",...data.mix});if(state?.sources.some(s=>s.id===j.visual_job_id))setSource(j.visual_job_id)})}
+ function load(j:Job){return guard("Carregando ajustes…",async()=>{const res=await studioFetch(artifact(j,"manifest"));if(!res.ok)throw new Error("Manifesto não encontrado.");const data=await res.json();setMix({...initial,sound_mode:"manual",...data.mix});if(state?.sources.some(s=>s.id===j.visual_job_id))setSource(j.visual_job_id)})}
  const artifact=(j:Job,k:string)=>baseUrl+"/api"+path+"/jobs/"+j.id+"/artifact/"+k;
  const audio=(a:Asset)=>baseUrl+"/api"+path+"/assets/"+a.id;
  const range=(label:string,value:number,min:number,max:number,step:number,onChange:(n:number)=>void,suffix="")=><label className="mix-slider"><span>{label} <strong>{Number.isInteger(step)?value:Math.round(value*100)/100}{suffix}</strong></span><input type="range" min={min} max={max} step={step} value={value} onChange={e=>onChange(Number(e.target.value))}/></label>;

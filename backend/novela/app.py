@@ -19,11 +19,14 @@ from .sound import sound_router
 from .story_intelligence import Intelligence, story_router
 from .production import ProductionService, production_router
 from .publishing import Publishing, publishing_router
+from .setup import Setup, setup_router
 
 log=logging.getLogger(__name__)
 ORIGINS=["http://localhost:5173","http://127.0.0.1:5173","http://tauri.localhost","https://tauri.localhost","tauri://localhost","http://localhost:1420","http://127.0.0.1:1420"]
 def make_app(db_path=None, voice_provider=None):
     store=Store(db_path or os.getenv("NOVELA_DB",str(Path.home()/".novela-ai"/"studio.sqlite3")))
+    desktop_session=os.getenv("NOVELA_DESKTOP_SESSION","")
+    setup=Setup(store.path.parent,bool(desktop_session))
     sync_lock=asyncio.Lock()
     async def sync():
         url=os.getenv("NOVELA_REMOTE_URL","").rstrip("/")
@@ -58,7 +61,7 @@ def make_app(db_path=None, voice_provider=None):
             await asyncio.gather(task,production_task,return_exceptions=True)
             await asyncio.to_thread(visual.shutdown)
             await asyncio.to_thread(assembly.shutdown)
-    app=FastAPI(title="Novela AI Studio",version="0.10.0",lifespan=lifespan)
+    app=FastAPI(title="Novela AI Studio",version="0.11.0",lifespan=lifespan)
     app.state.store=store
     voice=VoiceService(store,voice_provider)
     app.state.voice=voice
@@ -82,18 +85,21 @@ def make_app(db_path=None, voice_provider=None):
     publishing=Publishing(store,assembly)
     app.state.publishing=publishing
     app.include_router(publishing_router(publishing))
+    app.include_router(setup_router(setup))
     app.add_middleware(TrustedHostMiddleware,allowed_hosts=["localhost","127.0.0.1","testserver"])
-    app.add_middleware(CORSMiddleware,allow_origins=ORIGINS,allow_methods=["GET","POST","PUT"],allow_headers=["Content-Type","X-Novela-Client"])
+    app.add_middleware(CORSMiddleware,allow_origins=ORIGINS,allow_methods=["GET","POST","PUT"],allow_headers=["Content-Type","X-Novela-Client","X-Novela-Session"])
     @app.middleware("http")
     async def local_guard(request:Request,call_next):
         origin=request.headers.get("origin")
         if origin and origin not in ORIGINS: return JSONResponse({"detail":"Origem não autorizada"},403)
+        if desktop_session and (request.method in ("POST","PUT","DELETE","PATCH") or request.url.path.startswith("/api/setup") or request.url.path=="/api/health") and not secrets.compare_digest(request.headers.get("x-novela-session","").encode(),desktop_session.encode()):
+            return JSONResponse({"detail":"Sessão desktop inválida"},403)
         if request.method in ("POST","PUT","DELETE","PATCH") and request.headers.get("x-novela-client")!="studio":
             return JSONResponse({"detail":"Cabeçalho X-Novela-Client obrigatório"},403)
         return await call_next(request)
     @app.get("/api/health")
     def health():
-        return {"status":"ok","version":"0.10.0","mode":"hybrid","remote_configured":bool(os.getenv("NOVELA_REMOTE_URL") and os.getenv("NOVELA_WORKER_TOKEN")),"tools":{"blender":bool(shutil.which("blender")),"ffmpeg":bool(shutil.which("ffmpeg"))},"voice_providers":["heygen_turbo","heygen_instant"],"voice_status":"configured" if voice.provider.configured else "not_configured"}
+        return {"status":"ok","version":"0.11.0","mode":"hybrid","remote_configured":bool(os.getenv("NOVELA_REMOTE_URL") and os.getenv("NOVELA_WORKER_TOKEN")),"tools":{"blender":bool(shutil.which("blender")),"ffmpeg":bool(shutil.which("ffmpeg"))},"voice_providers":["heygen_turbo","heygen_instant"],"voice_status":"configured" if voice.provider.configured else "not_configured"}
     @app.get("/api/schema")
     def schema(): return Story.model_json_schema()
     @app.get("/api/projects")
