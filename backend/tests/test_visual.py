@@ -37,7 +37,7 @@ class VisualTests(unittest.TestCase):
         self.assertEqual(self.client.post(self.path+"/jobs",json={"plan_id":p["plan_id"],"scene_id":"s01"}).status_code,409)
         with TestClient(make_app(Path(self.tmp.name)/"test.sqlite"),headers=H) as c:self.assertEqual(c.get(self.path).json()["plan_id"],q["plan_id"])
     def test_cinematic_settings_and_legacy_render_invalidation(self):
-        p=self.plan();self.assertEqual(p["engine_version"],"visual-2.0")
+        p=self.plan();self.assertEqual(p["engine_version"],"visual-3.0")
         self.assertEqual(p["scenes"][0]["rule_effect"],"coins")
         self.assertEqual(p["scenes"][-1]["rule_effect"],"none")
         d={**p["scenes"][0]["direction"],"camera":"detail","motion":"static","focus":"lucas","expression":"worried","rule_effect":"clock","lip_sync":False}

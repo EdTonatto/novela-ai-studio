@@ -49,11 +49,11 @@ def shots(scene,fps,protagonist):
         if mode=="auto":
             seq={"rule":["close"],"example":["medium","detail","wide"],"problem":["close","medium"],"attempt":["wide","medium","close"],"twist":["close","detail","medium"],"ending":["medium","wide","close"]}[stage]
             mode=seq[i%len(seq)]
-            if mode=="detail" and not d["props"]:mode="close"
+            if mode=="detail" and not (d["props"] or d.get("custom_props")):mode="close"
             if active:mode="close"
         if stage=="ending" and i==len(starts)-1 and d.get("end_face_light",True):
             mode="close";who=focus
-        if mode=="detail" and not d["props"]:mode="close"
+        if mode=="detail" and not (d["props"] or d.get("custom_props")):mode="close"
         if mode=="medium" and len(cast)>2:mode="wide"
         movement=d.get("motion","auto")
         if movement=="auto":movement={"rule":"push","example":"track","problem":"push","attempt":"track","twist":"push","ending":"push"}[stage]

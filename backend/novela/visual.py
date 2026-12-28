@@ -14,18 +14,20 @@ from typing import Literal
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .voice import fingerprint, utc
 from .cinema import shots, performance
+from .visual_library import VisualLibrary
 
-Location = Literal["street","park","school","hospital","home","mansion","room"]
+Location = Literal["street","park","school","hospital","home","mansion","room","bedroom","kitchen","shop","playground","beach","forest","plaza","bus_stop"]
 Action = Literal["idle","talk","wave","walk","sad","celebrate","hug","run","cry","play","give","pick_up","react"]
 Camera = Literal["auto","wide","medium","close","detail"]
 Mood = Literal["day","cool","warm","dramatic"]
-Prop = Literal["coin","gift","teddy","lemonade","dog","books"]
+Prop = Literal["coin","gift","teddy","lemonade","dog","books","phone","backpack","umbrella","ball","flower","clock","key","heart"]
 COLOR_RE = r"^#[0-9A-Fa-f]{6}$"
-VERSION = "visual-2.0"
+VERSION = "visual-3.0"
+UUID_RE=r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
 
 class Profile(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -34,7 +36,27 @@ class Profile(BaseModel):
     hair: str = Field(default="#51352B",pattern=COLOR_RE)
     shirt: str = Field(default="#3578B7",pattern=COLOR_RE)
     pants: str = Field(default="#34415B",pattern=COLOR_RE)
-    hairstyle: Literal["short","long","curly"] = "short"
+    hairstyle: Literal["short","long","curly","bald","bun","spiky"] = "short"
+    style: Literal["blocky","stylized","fruit","imported"] = "blocky"
+    fruit: Literal["apple","strawberry","banana","orange","pear"] = "apple"
+    clothing: Literal["sweater","tshirt","hoodie","dress","jacket","uniform"] = "sweater"
+    accessory: Literal["none","glasses","hat","bow","backpack","necklace"] = "none"
+    model_id: str|None = Field(default=None,pattern=UUID_RE)
+    model_scale: float = Field(default=1,ge=.5,le=2)
+    model_yaw: float = Field(default=0,ge=-180,le=180)
+    @model_validator(mode="after")
+    def imported_id(self):
+        if self.style=="imported" and not self.model_id:raise ValueError("Selecione um modelo de personagem.")
+        return self
+
+class Placement(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    asset_id:str=Field(pattern=UUID_RE)
+    x:float=Field(default=1.5,ge=-10,le=10)
+    y:float=Field(default=.2,ge=-8,le=12)
+    z:float=Field(default=0,ge=0,le=6)
+    scale:float=Field(default=1,ge=.1,le=5)
+    yaw:float=Field(default=0,ge=-180,le=180)
 
 class Direction(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -51,6 +73,17 @@ class Direction(BaseModel):
     rule_effect: Literal["auto","none","coins","clock","glow","barrier"] = "auto"
     cast: list[str] = Field(default_factory=list,max_length=4)
     props: list[Prop] = Field(default_factory=list,max_length=4)
+    environment_model_id: str|None = Field(default=None,pattern=UUID_RE)
+    environment_scale: float = Field(default=1,ge=.25,le=4)
+    environment_yaw: float = Field(default=0,ge=-180,le=180)
+    environment_x: float = Field(default=0,ge=-10,le=10)
+    environment_y: float = Field(default=2,ge=-10,le=15)
+    environment_z: float = Field(default=0,ge=-3,le=3)
+    custom_props: list[Placement] = Field(default_factory=list,max_length=4)
+    @model_validator(mode="after")
+    def prop_limit(self):
+        if len(self.props)+len(self.custom_props)>4:raise ValueError("Até quatro objetos por cena, incluindo importados.")
+        return self
 
 class VisualSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -74,7 +107,7 @@ COLORS={"azul":"#3578B7","verde":"#40976A","vermelh":"#D85252","amarel":"#E4B84A
 def norm(s):
     return "".join(c for c in unicodedata.normalize("NFKD",s.casefold()) if not unicodedata.combining(c))
 def includes(text,*words):return any(w in text for w in words)
-def auto_profile(c):
+def auto_profile(c,story_style="blocky-original-3d"):
     seed=int(fingerprint(c["id"])[:8],16)
     v=norm(c["visual"]);role=norm(c["role"]+" "+c["name"])
     adult=includes(role,"mae","pai","mother","father","professor","teacher","adult","avo","grand")
@@ -82,13 +115,16 @@ def auto_profile(c):
     shirt=list(COLORS.values())[seed%len(COLORS)]
     for key,color in COLORS.items():
         if key in v:shirt=color;break
-    return Profile(body="adult" if adult else "child",shirt=shirt,skin=["#D7A17D","#B87953","#8D583E","#F1C4A1"][seed%4],hair="#51352B" if "castanh" in v else "#302923",
+    style="fruit" if includes(norm(story_style),"fruit","fruta") or includes(v,"fruta humanoide","anthropomorphic fruit") else "stylized" if includes(norm(story_style),"stylized","estiliz") else "blocky"
+    fruit=next((k for k,words in [("strawberry",("morango","strawberry")),("banana",("banana",)),("orange",("laranja","orange")),("pear",("pera","pear")),("apple",("maca","apple"))] if includes(v+" "+norm(c["name"]),*words)),"apple")
+    clothing=next((k for k,words in [("dress",("vestido","dress")),("hoodie",("moletom","hoodie")),("uniform",("uniforme","uniform")),("jacket",("jaqueta","jacket")),("tshirt",("camiseta","t-shirt"))] if includes(v,*words)),"sweater")
+    return Profile(style=style,fruit=fruit,clothing=clothing,body="adult" if adult else "child",shirt=shirt,skin=["#D7A17D","#B87953","#8D583E","#F1C4A1"][seed%4],hair="#51352B" if "castanh" in v else "#302923",
                    hairstyle="long" if includes(v,"longo","long","vestido") else "curly" if includes(v,"cachead","curly") else "short")
 
 def auto_direction(s,lines,characters):
     loc=norm(s["location"]);text=norm(" ".join(l["text"] for l in lines)+" "+s["visual_direction"])
     location="room"
-    for k,words in [("hospital",("hospital","clinica")),("school",("escola","school","aula")),("park",("parque","park","jardim")),("mansion",("mansao","mansion")),("home",("casa","home","quarto")),("street",("rua","street","cidade","town"))]:
+    for k,words in [("bedroom",("quarto","bedroom")),("kitchen",("cozinha","kitchen")),("shop",("loja","shop","mercado")),("playground",("playground","parquinho")),("beach",("praia","beach")),("forest",("floresta","forest")),("plaza",("praca","plaza")),("bus_stop",("ponto de onibus","bus stop")),("hospital",("hospital","clinica")),("school",("escola","school","aula")),("park",("parque","park","jardim")),("mansion",("mansao","mansion")),("home",("casa","home","quarto")),("street",("rua","street","cidade","town"))]:
         if includes(loc,*words):location=k;break
     ids=[c["id"] for c in characters];cast=[]
     for l in lines:
@@ -107,14 +143,14 @@ def auto_direction(s,lines,characters):
     elif includes(text,"pegou","pegar","pick up","recolh"):action="pick_up"
     elif stage=="twist":action="react"
     props=[]
-    for p,words in [("coin",("moeda","coin")),("teddy",("ursinho","teddy")),("lemonade",("limonada","lemonade")),("dog",("cachorro","dog")),("books",("livro","book")),("gift",("presente","gift"))]:
+    for p,words in [("coin",("moeda","coin")),("teddy",("ursinho","teddy")),("lemonade",("limonada","lemonade")),("dog",("cachorro","dog")),("books",("livro","book")),("gift",("presente","gift")),("phone",("celular","phone")),("backpack",("mochila","backpack")),("umbrella",("guarda-chuva","umbrella")),("ball",("bola","ball")),("flower",("flor","flower")),("clock",("relogio","clock")),("key",("chave","key")),("heart",("coracao","heart"))]:
         if includes(text,*words):props.append(p)
     mood={"problem":"cool","twist":"dramatic","ending":"warm"}.get(stage,"day")
     return Direction(location=location,action=action,mood=mood,camera="auto",cast=cast[:4],props=props[:4])
 
 class VisualService:
     def __init__(self,timeline):
-        self.timeline=timeline;self.store=timeline.store
+        self.timeline=timeline;self.store=timeline.store;self.library=VisualLibrary(self.store)
         self.root=self.store.path.parent/"visual";self.root.mkdir(parents=True,exist_ok=True)
         self.lock=threading.Lock();self.active=None;self.proc=None;self.cancel=False;self.worker=None
         with self.store.connect() as db:
@@ -127,7 +163,7 @@ class VisualService:
     def plan(self,id):
         t=self.timeline.plan(id);version,settings=self.settings(id)
         chars=[]
-        for c in t["characters"]:chars.append({**c,"profile":settings.characters.get(c["id"],auto_profile(c)).model_dump()})
+        for c in t["characters"]:chars.append({**c,"profile":settings.characters.get(c["id"],auto_profile(c,t["style"])).model_dump()})
         ids={c["id"] for c in chars}
         scenes=[];attempt=0
         voice_state=self.timeline.voice.state(id)
@@ -156,7 +192,11 @@ class VisualService:
             scene["performance"]=performance(scene,clips,t["fps"],attempt)
             scenes.append(scene)
         result={"engine_version":VERSION,"timeline_id":t["plan_id"],"revision":t["revision"],"version":version,"project_id":id,"title":t["title"],"rule":t["rule"],"new_rule":t["new_rule"],"style":t["style"],"fps":t["fps"],"width":1080,"height":1920,"frame_end":t["frame_end"],"duration_ms":t["duration_ms"],"audio_complete":t["audio_complete"],"characters":chars,"scenes":scenes,"warnings":t["warnings"]+t["blockers"]}
-        if t["style"]!="blocky-original-3d":result["warnings"].append("Esta fase usa somente o estilo blocado procedural; outros estilos ainda não estão disponíveis.")
+        refs=self.library.references([Profile.model_validate(c["profile"]) for c in chars],[Direction.model_validate(s["direction"]) for s in scenes])
+        result["models"]=refs
+        if any(not a["available"] for a in refs.values()):result["warnings"].append("Modelo 3D ausente ou incompatível. Corrija no storyboard antes de renderizar.")
+        if any(c["profile"]["style"]=="imported" for c in chars):result["warnings"].append("Modelos importados são estáticos: recebem movimento global, sem articulação facial ou lip-sync automático.")
+        if "realist" in norm(t["style"]):result["warnings"].append("O estilo humano realista requer um modelo 3D próprio importado; não há geração procedural realista.")
         result["plan_id"]=fingerprint(result);return result
     def update(self,id,body):
         p=self.plan(id)
@@ -164,6 +204,7 @@ class VisualService:
         chars={c["id"] for c in p["characters"]};scenes={s["id"] for s in p["scenes"]}
         if not set(body.settings.characters)<=chars or not set(body.settings.scenes)<=scenes:raise HTTPException(400,"ID de personagem ou cena inválido.")
         if any(not set(d.cast)<=chars or (d.focus is not None and d.focus not in d.cast) or len(d.cast)!=len(set(d.cast)) for d in body.settings.scenes.values()):raise HTTPException(400,"Elenco inválido.")
+        self.library.references(body.settings.characters.values(),body.settings.scenes.values(),strict=True)
         with self.store.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             r=db.execute("SELECT version FROM visual_settings WHERE project_id=?",(id,)).fetchone()
@@ -198,6 +239,7 @@ class VisualService:
         p=self.plan(id)
         if p["plan_id"]!=body.plan_id:raise HTTPException(409,"Direção ou timeline mudou.")
         if not p["scenes"]:raise HTTPException(400,"Adicione cenas.")
+        if any(not a["available"] for a in p["models"].values()):raise HTTPException(409,"Corrija os modelos ausentes antes de renderizar.")
         if body.kind in ("movie","blend") and len(p["scenes"])>40:raise HTTPException(400,"Até 40 cenas por projeto visual nesta versão.")
         if body.kind in ("preview","scene") and body.scene_id not in {s["id"] for s in p["scenes"]}:raise HTTPException(400,"Selecione uma cena válida.")
         if body.kind=="movie" and p["duration_ms"]>180000:raise HTTPException(400,"Render de filme limitado a três minutos; revise a timeline.")
@@ -205,7 +247,14 @@ class VisualService:
         if body.kind=="movie" and not shutil.which("ffmpeg"):raise HTTPException(503,"FFmpeg necessário para juntar cenas.")
         with self.lock:
             if self.active:raise HTTPException(409,"Já existe um render local em execução.")
-            jid=str(uuid.uuid4());root=self.jobdir(jid);root.mkdir();(root/"plan.json").write_text(json.dumps(p,ensure_ascii=False),encoding="utf8")
+            jid=str(uuid.uuid4());root=self.jobdir(jid);root.mkdir()
+            try:
+                refs=p["models"]
+                if len(refs)>24 or sum(self.library.path(aid).stat().st_size for aid in refs)>512*1024*1024:raise HTTPException(413,"Até 24 modelos e 512 MiB por render.")
+                self.library.snapshot(refs,root)
+                (root/"plan.json").write_text(json.dumps(p,ensure_ascii=False),encoding="utf8")
+            except Exception:
+                shutil.rmtree(root,ignore_errors=True);raise
             with self.store.connect() as db:db.execute("INSERT INTO visual_jobs VALUES(?,?,?,?,?,?,?,?,?,NULL)",(jid,id,p["plan_id"],body.kind,body.scene_id,body.quality,"queued",utc(),utc()))
             self.active=jid;self.cancel=False
             self.worker=threading.Thread(target=self.run,args=(jid,body),daemon=True);self.worker.start()
@@ -213,7 +262,7 @@ class VisualService:
     def run(self,jid,body):
         root=self.jobdir(jid);self.set_status(jid,"running")
         try:
-            cmd=[shutil.which("blender"),"-b","--factory-startup","-t",str(max(1,min(4,os.cpu_count() or 2))),"--python-exit-code","1","--python",str(Path(__file__).with_name("visual_blender.py")),"--",str(root/"plan.json"),str(root),body.kind,body.scene_id or "-",body.quality]
+            cmd=[shutil.which("blender"),"-b","--factory-startup","--disable-autoexec","-t",str(max(1,min(4,os.cpu_count() or 2))),"--python-exit-code","1","--python",str(Path(__file__).with_name("visual_blender.py")),"--",str(root/"plan.json"),str(root),body.kind,body.scene_id or "-",body.quality]
             with (root/"render.log").open("wb") as log:
                 with self.lock:
                     if self.cancel:raise RuntimeError("cancelled")

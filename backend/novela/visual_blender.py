@@ -7,10 +7,11 @@ import sys
 from pathlib import Path
 
 import bpy
-from mathutils import Vector
+from mathutils import Matrix,Vector
 
 PI=math.pi
 MATS={}
+MODEL_ROOT=None
 
 def rgb(h):
     v=[int(h[i:i+2],16)/255 for i in (1,3,5)]
@@ -61,27 +62,117 @@ def curve_mouth(parent,points,color="#482B32"):
     for p,co in zip(s.points,points):p.co=(*co,1)
     o=bpy.data.objects.new("Smile",c);bpy.context.collection.objects.link(o);o.parent=parent;c.materials.append(material(color));return o
 
+def imported_model(aid,loc,size,yaw=0,kind="prop"):
+    if MODEL_ROOT is None:raise RuntimeError("Model snapshot unavailable")
+    path=MODEL_ROOT/(aid+".glb")
+    if not path.is_file():raise RuntimeError("Model file missing: "+aid)
+    before=set(bpy.context.scene.objects);bpy.ops.import_scene.gltf(filepath=str(path))
+    objects=[o for o in bpy.context.scene.objects if o not in before]
+    meshes=[o for o in objects if o.type=="MESH"]
+    if not meshes:raise RuntimeError("No imported meshes")
+    bpy.context.view_layer.update()
+    points=[o.matrix_world @ Vector(v) for o in meshes for v in o.bound_box]
+    low=Vector(tuple(min(p[i] for p in points) for i in range(3)));high=Vector(tuple(max(p[i] for p in points) for i in range(3)))
+    extent=high-low;center=Vector(((low.x+high.x)/2,(low.y+high.y)/2,low.z))
+    unit=extent.z if kind=="character" else max(extent)
+    if unit<1e-6:raise RuntimeError("Invalid model dimensions")
+    root=empty("IMPORTED_"+aid[:8],loc);root["asset_id"]=aid
+    transforms={o:o.matrix_world.copy() for o in meshes}
+    for o in meshes:
+        o.parent=root;o.matrix_parent_inverse=Matrix.Identity(4);o.matrix_basis=Matrix.Translation(-center) @ transforms[o]
+    for o in objects:
+        if o not in meshes:bpy.data.objects.remove(o,do_unlink=True)
+    factor=size/unit;root.scale=(factor,)*3;root.rotation_euler.z=math.radians(yaw)
+    return root,extent.z*factor
+def imported_character(c,x,y,action):
+    p=c["profile"];height=(2.4 if p["body"]=="child" else 2.85)*p.get("model_scale",1)
+    root=empty("CHAR_"+c["id"],(x,y,0));root["character_id"]=c["id"]
+    model,h=imported_model(p["model_id"],(0,0,0),height,p.get("model_yaw",0),"character");model.parent=root
+    head=empty("Imported face focus",(0,0,h*.83-.35),root)
+    return {"root":root,"head":head,"base":(x,y,0),"scale":1,"action":action,"static_model":True}
+def animate_imported(r,s,fps,idx):
+    a,b=s["frame_start"],s["frame_end"];root=r["root"];x,y,z=r["base"];action=r["action"]
+    for f in sorted(set([*range(a,b+1,max(1,fps//6)),b])):
+        t=(f-a)/max(1,b-a);w=math.sin(t*PI);phase=(f-a)/fps*2*PI
+        root.location=(x+(.25*math.sin(t*2*PI) if action in ("walk","run") else 0),y,.08*abs(math.sin(phase))*w if action in ("walk","run","celebrate","play") else 0)
+        root.rotation_euler=(.08*w if action in ("sad","cry") else 0,0,.1*math.sin(phase) if action in ("talk","react","wave") else 0)
+        root.keyframe_insert(data_path="location",frame=f);root.keyframe_insert(data_path="rotation_euler",frame=f)
 def character(c,x,y,action,stage):
-    p=c["profile"];root=empty("CHAR_"+c["id"],(x,y,0));root["character_id"]=c["id"]
+    p=c["profile"]
+    if p.get("style")=="imported":return imported_character(c,x,y,action)
+    root=empty("CHAR_"+c["id"],(x,y,0));root["character_id"]=c["id"]
     sc=.92 if p["body"]=="child" else 1.12;root.scale=(sc,sc,sc)
     skin,hair,shirt,pants=[p[k] for k in ("skin","hair","shirt","pants")]
+    style=p.get("style","blocky");fruit=p.get("fruit","apple");clothing=p.get("clothing","sweater");accessory=p.get("accessory","none")
+    if style=="fruit":skin={"apple":"#D95350","strawberry":"#F14F69","banana":"#F3CA55","orange":"#F09A34","pear":"#B3C75C"}[fruit];hair="#4D6341"
     torso=empty("Torso",(0,0,1.06),root)
-    box("Sweater",(0,0,.3),(.85,.52,.72),shirt,.11,torso)
+    if style=="stylized":sphere("Rounded top",(0,0,.31),(.43,.27,.38),shirt,torso)
+    else:box("Top",(0,0,.3),(.85,.52,.72),shirt,.11,torso)
     box("Collar",(0,-.005,.66),(.38,.36,.1),skin,.03,torso)
     box("Waist",(0,0,.02),(.76,.5,.18),pants,.05,torso)
+    if clothing=="dress":
+        box("Dress skirt",(0,0,-.13),(1.02,.60,.39),shirt,.12,torso)
+    elif clothing=="hoodie":
+        sphere("Hood",(0,.25,.59),(.33,.17,.29),shirt,torso);box("Pouch",(0,-.28,.17),(.43,.09,.19),shirt,.04,torso)
+        for x0 in (-.11,.11):box("Drawstring",(x0,-.28,.49),(.027,.03,.23),"#E8DFD9",.01,torso)
+    elif clothing in ("jacket","uniform"):
+        box("Shirt inset",(0,-.267,.30),(.27,.045,.64),"#F1EBE2",.02,torso)
+        for z0 in (.15,.32,.49):sphere("Button",(.12,-.301,z0),(.025,.018,.025),"#544A43",torso)
+        if clothing=="uniform":box("Tie",(0,-.30,.42),(.065,.05,.35),"#A94853",.02,torso)
+    elif clothing=="tshirt":box("T-shirt chest patch",(.23,-.27,.44),(.12,.035,.10),"#E9BC70",.02,torso)
     head=empty("Head",(0,0,.75),torso)
-    box("Head shape",(0,0,.38),(.86,.73,.81),skin,.19,head)
-    box("Hair cap",(0,.025,.72),(.91,.78,.27),hair,.13,head)
-    box("Hair back",(0,.29,.43),(.85,.22,.63),hair,.09,head)
-    if p["hairstyle"]=="long":
-        for side in (-1,1):box("Hair strands",(side*.405,.15,.24),(.21,.42,.75),hair,.085,head)
-    elif p["hairstyle"]=="curly":
-        for i in range(5):sphere("Curl",(-.34+i*.17,-.13,.78),(.18,.27,.17),hair,head)
+    if style=="fruit":
+        if fruit=="strawberry":
+            sphere("Strawberry upper",(0,0,.43),(.46,.36,.37),skin,head);sphere("Strawberry tapered base",(0,0,.26),(.34,.30,.28),skin,head)
+            for xx,zz in ((-.29,.45),(.29,.43),(-.24,.19),(.24,.19),(0,.65)):
+                sphere("Strawberry seed",(xx,-.29,zz),(.021,.013,.035),"#F6D77D",head)
+        elif fruit=="banana":
+            sphere("Banana center",(0,0,.38),(.42,.36,.42),skin,head)
+            for xx,zz,sx,sz in ((-.28,.61,.23,.31),(-.36,.79,.14,.24),(.27,.26,.22,.27)):
+                sphere("Banana curve",(xx,0,zz),(sx,.29,sz),skin,head)
+            box("Banana stem",(-.37,0,1.02),(.15,.14,.12),"#846F42",.03,head)
+        elif fruit=="pear":
+            sphere("Pear base",(0,0,.30),(.45,.36,.38),skin,head);sphere("Pear top",(0,0,.58),(.31,.29,.34),skin,head)
+        else:
+            sphere("Fruit head",(0,0,.38),(.46,.38,.43),skin,head)
+        if fruit!="banana":
+            cyl("Fruit stem",(0,0,.85),.045,.23,"#7D5B3E",head)
+            leaf=sphere("Fruit leaf",(.18,0,.94),(.25,.075,.085),"#568E48",head);leaf.rotation_euler.y=-.35
     else:
-        for i in range(3):box("Fringe",(-.27+i*.24,-.31,.71-i*.02),(.27,.19,.16),hair,.07,head)
+        if style=="stylized":sphere("Rounded head",(0,0,.38),(.45,.36,.43),skin,head)
+        else:box("Head shape",(0,0,.38),(.86,.73,.81),skin,.19,head)
+        if p["hairstyle"]!="bald":
+            box("Hair cap",(0,.025,.72),(.91,.78,.27),hair,.13,head)
+            box("Hair back",(0,.29,.43),(.85,.22,.63),hair,.09,head)
+            if p["hairstyle"]=="long":
+                for side in (-1,1):box("Hair strands",(side*.405,.15,.24),(.21,.42,.75),hair,.085,head)
+            elif p["hairstyle"]=="curly":
+                for i in range(5):sphere("Curl",(-.34+i*.17,-.13,.78),(.18,.27,.17),hair,head)
+            elif p["hairstyle"]=="bun":
+                sphere("Bun",(0,.34,.80),(.25,.23,.25),hair,head)
+            elif p["hairstyle"]=="spiky":
+                for i in range(4):
+                    o=box("Hair spike",(-.28+i*.18,-.12,.87),(.16,.22,.28),hair,.07,head);o.rotation_euler.y=(i-1.5)*.18
+            else:
+                for i in range(3):box("Fringe",(-.27+i*.24,-.31,.71-i*.02),(.27,.19,.16),hair,.07,head)
+    if accessory=="hat":
+        cyl("Cap brim",(0,-.12,.85),.51,.06,shirt,head);sphere("Cap crown",(0,0,.87),(.44,.39,.21),shirt,head)
+    elif accessory=="bow":
+        for side in (-1,1):sphere("Bow loop",(side*.13,-.03,.91),(.16,.09,.10),"#D96384",head)
+        sphere("Bow knot",(0,-.09,.91),(.075,.06,.075),"#E6A0AC",head)
+    elif accessory=="glasses":
+        for side in (-1,1):
+            for xx,zz,sz in ((0,.12,(.22,.035,.027)),(0,-.12,(.22,.035,.027)),(-.11,0,(.025,.035,.24)),(.11,0,(.025,.035,.24))):
+                box("Glasses frame",(side*.18+xx,-.41,.41+zz),sz,"#514653",.01,head)
+        box("Glasses bridge",(0,-.41,.42),(.14,.035,.035),"#514653",.01,head)
+    elif accessory=="backpack":
+        box("Backpack",(0,.38,.32),(.55,.36,.63),"#C27E50",.10,torso)
+        for side in (-1,1):box("Backpack strap",(side*.25,-.27,.37),(.075,.065,.54),"#C27E50",.02,torso)
+    elif accessory=="necklace":
+        sphere("Pendant",(0,-.31,.48),(.075,.03,.08),"#E8CB75",torso)
     eyes=[];brows=[];tears=[]
     for side in (-1,1):
-        sphere("Ear",(side*.44,0,.36),(.105,.105,.135),skin,head)
+        if style!="fruit":sphere("Ear",(side*.44,0,.36),(.105,.105,.135),skin,head)
         eye=empty("Eye pivot",(side*.18,-.354,.41),head);eyes.append(eye)
         sphere("Eye",(0,0,0),(.077,.033,.106),"#332D37",eye)
         sphere("Eye glint",(-.018,-.028,.035),(.022,.012,.028),"#FFFFFF",eye)
@@ -97,7 +188,7 @@ def character(c,x,y,action,stage):
     arms=[];elbows=[];hands=[];legs=[];knees=[]
     for side in (-1,1):
         a=empty("Shoulder",(side*.54,0,.58),torso)
-        box("Sleeve",(0,0,-.16),(.31,.35,.34),shirt,.075,a)
+        box("Sleeve",(0,0,-.12 if clothing=="tshirt" else -.16),(.31,.35,.24 if clothing=="tshirt" else .34),shirt,.075,a)
         e=empty("Elbow",(0,0,-.33),a)
         box("Forearm",(0,0,-.15),(.25,.28,.32),skin,.055,e)
         hand=empty("Hand socket",(0,0,-.34),e)
@@ -174,6 +265,7 @@ def facial(r,emotion,frame):
         tear.keyframe_insert(data_path="scale",frame=frame)
 
 def animate(r,s,fps,cid,idx,count):
+    if r.get("static_model"):return animate_imported(r,s,fps,idx)
     start,end=s["frame_start"],s["frame_end"];step=max(1,round(fps/8))
     perf=s.get("performance",{}).get(cid,{})
     energy=perf.get("energy",1);action=r["action"];freq=2.4 if action=="run" else 1.65 if action=="walk" else .9
@@ -224,16 +316,44 @@ def house(x,y,color):
         box("Window pane",(x+dx,y-1.0,2.15),(.04,.03,.73),"#7795AB",0)
 
 def environment(loc):
-    outdoor=loc in ("street","park","mansion")
+    outdoor=loc in ("street","park","mansion","playground","beach","forest","plaza","bus_stop")
     if outdoor:
-        box("Ground",(0,2,-.12),(35,30,.2),"#88B68A" if loc=="park" else "#B1C0BE",.01)
+        box("Ground",(0,2,-.12),(35,30,.2),"#E8CB9A" if loc=="beach" else "#88B68A" if loc in ("park","forest","playground") else "#B1C0BE",.01)
         box("Path",(0,-.15,-.006),(7,2.6,.06),"#DDCBB4",.03)
-        if loc!="park":
+        if loc=="mansion":
+            box("Mansion facade",(0,4.5,2.1),(8,2.2,4.2),"#E3D0B3",.12);box("Mansion roof",(0,4.5,4.32),(8.4,2.6,.35),"#788399",.09)
+            box("Grand entrance",(0,3.36,1.25),(1.25,.12,2.5),"#8C735B",.05)
+            for x in (-3,-1.8,1.8,3):
+                cyl("Mansion column",(x,3.10,2.05),.16,4.0,"#F1E4CD");box("Tall window",(x,3.35,2.7),(.8,.08,1.5),"#9CBBCD",.05)
+        elif loc in ("street","bus_stop","plaza"):
             for i,(x,col) in enumerate([(-3.4,"#D5B6A0"),(0,"#B1C6D6"),(3.4,"#D7C4D0")]):house(x,4.2,col)
-        for x,y in [(-3,1.8),(3.4,2.3),(-4.2,5.2),(4.5,5.4)]:tree(x,y)
-        if loc=="park":
+        if loc!="beach":
+            for x,y in [(-3,1.8),(3.4,2.3),(-4.2,5.2),(4.5,5.4)]:tree(x,y)
+        if loc in ("park","plaza"):
             box("Bench",(2.1,2,.65),(1.7,.42,.16),"#A87952",.04)
             for x in (1.45,2.75):box("Bench foot",(x,2,.32),(.14,.35,.65),"#51636A",.03)
+        if loc=="playground":
+            for x in (-2.9,-1.3):
+                for y in (2.0,2.9):cyl("Playground post",(x,y,1.0),.10,2,"#C36B58")
+            box("Play tower",(-2.1,2.45,1.2),(1.7,1.05,.15),"#E4BA63",.04)
+            slide=box("Slide",(-1.05,1.4,.68),(.60,1.6,.13),"#71ACC3",.05);slide.rotation_euler.x=.60
+            for x in (1.4,3.2):cyl("Swing frame",(x,2.6,1.3),.08,2.6,"#6296A0")
+            box("Swing bar",(2.3,2.6,2.54),(2,.12,.12),"#6296A0",.03)
+            for x in (2.05,2.55):cyl("Swing rope",(x,2.6,1.49),.025,1.9,"#826748")
+            box("Swing seat",(2.3,2.6,.53),(.61,.38,.10),"#DDB460",.02)
+        elif loc=="forest":
+            for x,y in [(-4,3),(0,5),(2,4),(-2,6),(4,7),(-5,8),(1,8)]:tree(x,y)
+        elif loc=="beach":
+            box("Ocean",(0,10,.01),(35,13,.10),"#69AFC4",.03)
+            for x,z in ((-2.3,1.9),(2.6,2.1)):
+                cyl("Beach umbrella pole",(x,2,z/2),.06,z,"#96745B")
+                sphere("Beach canopy",(x,2,z),(.73,.73,.22),"#E49C73")
+        elif loc=="plaza":
+            cyl("Fountain basin",(0,3,.25),1.1,.5,"#A6BFC8");cyl("Water",(0,3,.52),.91,.06,"#80BBD6");cyl("Fountain pillar",(0,3,.89),.25,.72,"#A6BFC8")
+        elif loc=="bus_stop":
+            for x in (-2.4,-.8):cyl("Shelter post",(x,2.5,1.25),.08,2.5,"#6D8C99")
+            box("Shelter roof",(-1.6,2.5,2.5),(2,.92,.13),"#6D8C99",.05);box("Seat",(-1.6,2.5,.65),(1.8,.4,.16),"#C19B73",.03)
+            box("Bus stop sign",(-3,1.7,2.0),(.6,.12,.52),"#6196B1",.04);cyl("Sign pole",(-3,1.7,1),.06,2,"#7D8186")
     else:
         floor="#D3C0AA" if loc=="home" else "#C5D5D7"
         box("Floor",(0,1,-.12),(16,15,.2),floor,.01)
@@ -254,6 +374,19 @@ def environment(loc):
             for x in (-2.2,2.2):
                 box("Desk",(x,1.85,1.03),(1.1,.7,.12),"#B98D64",.04)
                 for dx in (-.42,.42):box("Desk leg",(x+dx,1.85,.5),(.1,.1,1),"#69797B",.01)
+        elif loc=="bedroom":
+            box("Bed base",(1.8,2,.40),(1.7,2.1,.65),"#AD9282",.1);box("Bed cover",(1.8,2,.81),(1.7,1.9,.22),"#B7A5CE",.12);box("Pillow",(1.8,2.73,1.0),(1.1,.41,.24),"#F3EEE5",.1)
+            box("Bedside table",(.5,2.6,.45),(.62,.6,.9),"#BA9675",.07);sphere("Lamp shade",(.5,2.6,1.22),(.27,.27,.24),"#E9D39B")
+        elif loc=="kitchen":
+            for x in (-1,0,1,2):
+                box("Cabinet",(x,2.65,.55),(.92,.7,1.1),"#A0B7A5",.05);box("Counter",(x,2.65,1.14),(.98,.8,.12),"#E7DFD3",.03)
+            box("Refrigerator",(-2.5,2.65,1.25),(1.1,.8,2.5),"#CBD9DE",.10);box("Handle",(-2.1,2.19,1.5),(.08,.08,.5),"#607A85",.03)
+        elif loc=="shop":
+            for x in (-2.0,2.0):
+                box("Shelf back",(x,2.8,1.45),(1.7,.13,2.9),"#BCA58D",.05)
+                for zz in (.55,1.15,1.75,2.35):
+                    box("Shelf",(x,2.5,zz),(1.7,.65,.09),"#9B8169",.02)
+                    for i,col in enumerate(("#E0A071","#83B7A4","#A7A5C5")):box("Product",(x-.5+i*.5,2.42,zz+.18),(.27,.3,.28),col,.03)
         else:
             box("Sofa base",(1.9,2.2,.49),(2.5,1.0,.75),"#9D9BBD",.16)
             box("Sofa back",(1.9,2.65,1.08),(2.5,.33,1.15),"#9D9BBD",.13)
@@ -279,6 +412,24 @@ def prop(p,x,y):
         for i in range(3):cyl("Lemonade cup",(x-.3+i*.3,y,1.36),.105,.25,"#E8CF63")
     elif p=="books":
         for i in range(3):box("Book",(x,y,.07+i*.14),(.58,.42,.13),["#729ABF","#D3908B","#D7B36D"][i],.02)
+    elif p=="phone":
+        box("Phone",(x,y,.1),(.32,.15,.19),"#354451",.04);box("Screen",(x,y-.078,.1),(.27,.02,.15),"#85C2DA",.02)
+    elif p=="backpack":
+        box("Backpack",(x,y,.31),(.53,.36,.62),"#C77B58",.10);box("Pocket",(x,y-.20,.21),(.43,.15,.26),"#A85F48",.06)
+    elif p=="umbrella":
+        cyl("Umbrella handle",(x,y,.6),.035,1.2,"#6B5B55");sphere("Umbrella top",(x,y,1.2),(.64,.64,.22),"#73A8C8")
+    elif p=="ball":
+        sphere("Ball",(x,y,.26),(.27,.27,.27),"#E0A157")
+    elif p=="flower":
+        cyl("Flower stem",(x,y,.28),.025,.56,"#529568");sphere("Flower center",(x,y,.59),(.075,.06,.075),"#F2CC62")
+        for i in range(5):sphere("Petal",(x+.13*math.cos(i*2*PI/5),y,.59+.13*math.sin(i*2*PI/5)),(.085,.05,.085),"#D983A2")
+    elif p=="clock":
+        cyl("Clock body",(x,y,.28),.27,.12,"#EBD9B9",rotation=(PI/2,0,0));box("Clock hand",(x,y-.07,.37),(.027,.025,.18),"#465967",.01);box("Clock hand",(x+.07,y-.07,.28),(.14,.025,.027),"#465967",.01)
+    elif p=="key":
+        cyl("Key ring",(x,y,.21),.12,.04,"#D8B65F",rotation=(PI/2,0,0));box("Key shaft",(x+.18,y,.21),(.32,.045,.06),"#D8B65F",.02);box("Key tooth",(x+.29,y,.16),(.06,.045,.12),"#D8B65F",.01)
+    elif p=="heart":
+        for side in (-1,1):sphere("Heart lobe",(x+side*.10,y,.43),(.15,.12,.15),"#D85C72")
+        h=box("Heart point",(x,y,.29),(.24,.23,.24),"#D85C72",.06);h.rotation_euler.y=PI/4
 
 def aim(o,target):o.rotation_euler=(Vector(target)-o.location).to_track_quat("-Z","Y").to_euler()
 def area(name,loc,target,power,color,size):
@@ -337,6 +488,7 @@ def transfer_prop(root,rigs,action,start,end):
     if action not in ("give","pick_up") or not rigs:return
     # Copy the hand's world position with animated influence. Only compact movable props use it.
     actors=list(rigs.values());duration=end-start
+    if any("hands" not in r for r in actors[:2]):return
     if duration<3:return
     hand=actors[0]["hands"][1]
     c=root.constraints.new("COPY_LOCATION");c.target=hand;c.influence=0
@@ -384,7 +536,12 @@ def configure(scene,plan,quality):
 def build_scene(plan,s,quality):
     scene=bpy.data.scenes.new(s["id"]+" · "+s["stage"]);bpy.context.window.scene=scene;configure(scene,plan,quality)
     scene.frame_start=s["frame_start"];scene.frame_end=s["frame_end"];scene["novela_scene_id"]=s["id"]
-    scene["visual_direction"]=s["visual_direction"];d=s["direction"];environment(d["location"]);lighting(scene,d["mood"])
+    scene["visual_direction"]=s["visual_direction"];d=s["direction"]
+    if d.get("environment_model_id"):
+        box("Model floor",(0,0,-.12),(35,30,.2),"#C9C8C3",.02)
+        imported_model(d["environment_model_id"],(d.get("environment_x",0),d.get("environment_y",2),d.get("environment_z",0)),10*d.get("environment_scale",1),d.get("environment_yaw",0),"environment")
+    else:environment(d["location"])
+    lighting(scene,d["mood"])
     chars={c["id"]:c for c in plan["characters"]};cast=d["cast"];count=len(cast)
     spacing=1.24 if d["action"]=="hug" else 1.48;rigs={}
     for idx,cid in enumerate(cast):
@@ -394,6 +551,8 @@ def build_scene(plan,s,quality):
     for i,p in enumerate(d["props"]):
         obj=group_prop(p,(-1 if i%2==0 else 1)*(1.55+(i//2)*.65),-.25);props.append(obj)
         if i==0 and p in ("coin","gift","teddy","books"):transfer_prop(obj,rigs,d["action"],s["frame_start"],s["frame_end"])
+    for p in d.get("custom_props",[]):
+        obj,_=imported_model(p["asset_id"],(p["x"],p["y"],p["z"]),.75*p["scale"],p["yaw"]);props.append(obj)
     rule_effect(scene,s.get("rule_effect","none"),s["stage"],plan["fps"],rigs)
     first=s["frame_start"];last=s["frame_end"];cams=[]
     shots=s.get("shots") or [{"start_frame":first,"end_frame":last,"mode":"medium","focus":cast[0] if cast else None,"motion":"push","angle":1}]
@@ -413,7 +572,8 @@ def video(scene,path):
 
 def main():
     args=sys.argv[sys.argv.index("--")+1:];manifest,root,kind,sid,quality=args
-    root=Path(root);plan=json.loads(Path(manifest).read_text(encoding="utf8"))
+    global MODEL_ROOT
+    root=Path(root);MODEL_ROOT=root/"models";plan=json.loads(Path(manifest).read_text(encoding="utf8"))
     bpy.ops.wm.read_factory_settings(use_empty=True)
     master=bpy.context.scene;master.name="NOVELA · timeline";configure(master,plan,quality);master.frame_start=1;master.frame_end=plan["frame_end"]
     selected=[s for s in plan["scenes"] if s["id"]==sid] if kind in ("preview","scene") else plan["scenes"]
@@ -430,7 +590,7 @@ def main():
             strip=strips.new_scene(s["id"],scene,1,s["frame_start"]);strip.frame_final_end=s["frame_end"]+1
         text=bpy.data.texts.new("NOVELA_VISUAL_PLAN.json");text.write(json.dumps(plan,ensure_ascii=False,indent=2))
         master["novela_plan_id"]=plan["plan_id"];bpy.context.window.scene=scenes[0]
-        bpy.ops.wm.save_as_mainfile(filepath=str(root/"visual.blend"))
+        bpy.ops.file.pack_all();bpy.ops.wm.save_as_mainfile(filepath=str(root/"visual.blend"))
     elif kind=="scene":
         video(scenes[0],root/"scene")
     else:
