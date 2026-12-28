@@ -1,12 +1,12 @@
-# Novela AI Studio · 0.2.0
-Orquestrador de produção de histórias animadas, Hybrid Mode. O ChatGPT prepara roteiro e direção; o aplicativo local importa e organiza. A fase 2 adiciona HeyGen Turbo/Instant. O render Blender, sincronização e montagem virão em fases posteriores. Nenhuma síntese paga ocorre sem confirmação local.
+# Novela AI Studio · 0.3.0
+Orquestrador de produção de histórias animadas, Hybrid Mode. O ChatGPT prepara roteiro e direção; o aplicativo local importa e organiza. A fase 2 adiciona HeyGen Turbo/Instant; a fase 3 calcula a timeline, sincroniza legendas, monta a narração e prepara um arquivo de timing para Blender. A animação 3D e a montagem final virão depois. Nenhuma síntese paga ocorre sem confirmação local.
 
 ## Fase 1
 - Aplicativo React/TypeScript, API FastAPI em loopback (127.0.0.1:8765), SQLite local em `~/.novela-ai/studio.sqlite3`.
 - Projetos, revisão otimista, importação/exportação JSON, histórico de alterações na API, verificação estrutural e storyboard.
 - MCP remoto (Cloudflare Worker + D1), com fila persistente, request_key idempotente, status e importação automática por polling local (15 s). Um único computador consumidor por fila nesta versão.
 - Shell Tauri 2 (desenvolvimento, sem instalador e sem sidecar empacotado).
-- A estrutura narrativa v1 representa 11 beats: 1 regra (até 2s), 4 exemplos, problema, 3 tentativas, twist e final (20s ou mais). Os beats poderão receber subcenas de direção na fase de timeline. Validação estrutural não garante coerência ou duração real das falas.
+- A estrutura narrativa v1 representa 11 beats: 1 regra (até 2s), 4 exemplos, problema, 3 tentativas, twist e final (20s ou mais). Cada beat corresponde a uma cena do contrato v1; subcenas de direção continuam planejadas. Validação estrutural não garante coerência ou duração real das falas.
 
 ## Fase 2 — voz (Hybrid)
 - Na aba **Vozes**, vincule um ID HeyGen ativo a cada personagem. O catálogo oferece vozes públicas e privadas; é possível ouvir a prévia quando disponível.
@@ -21,8 +21,21 @@ Orquestrador de produção de histórias animadas, Hybrid Mode. O ChatGPT prepar
   ```
   Não envie a chave pelo chat nem a inclua no repositório; ela permanece no ambiente do processo backend.
 - O adaptador usa a API oficial v3, com `heygen-voice-1` e `heygen-voice-1-turbo`. Testes usam provider simulado, sem chamadas pagas. Integração real deve ser validada com uma primeira fala pequena aprovada por você.
-- Pipeline futuro: os timings e duração real alimentam a timeline; geração de legendas, alinhamento de cenas e Blender ainda não estão implementados.
+- A timeline usa os tempos reais quando disponíveis. A geração visual de cenas e o render final ainda não estão implementados.
 - A interface de provider permite adicionar ElevenLabs depois; nenhum serviço ElevenLabs é chamado hoje.
+
+## Fase 3 — timeline, áudio e legendas
+1. Abra o projeto, configure as vozes e gere os WAVs. Na aba **Timeline**, você também pode planejar sem voz: nesse caso, as durações e legendas são estimadas, nunca tratadas como alinhamento real.
+2. O cálculo preserva as falas sem cortes e sem aceleração. Cada cena ocupa pelo menos seu orçamento de tempo e aumenta se voz e pausas não couberem. O início e o fim visual são quantizados em frames; áudio e legendas usam milissegundos. A pausa inicial/final não é aplicada ao hook. Escolha 24/30/60 fps, intervalo entre falas, pausas, tamanho das legendas ou duração mínima de cada cena. Salve para recalcular. Configurações persistem no SQLite, separadas do roteiro MCP.
+3. O painel avisa quando a regra excede 2 s, o final tem menos de 20 s ou a duração sai de 120–180 s. A estrutura narrativa e a disponibilidade do áudio também são verificadas. O status "Pronto" é de planejamento, não de vídeo publicado. Quando a legenda é estimada, revise-a manualmente.
+4. A trilha de áudio, cenas e legendas são interativas. A prévia de narração completa monta um WAV mono PCM16 com silêncio nas pausas e movimenta o playhead; o quadro vertical mostra somente texto da cena e legenda, não uma animação. O player por fala usa os clipes já gerados. O FFmpeg é necessário apenas se algum WAV precisar ser convertido para o formato padrão do master (mono PCM16, taxa da primeira fala).
+5. Exporte JSON, SRT e VTT mesmo em rascunho (nomes sinalizados quando houver estimativa). Exporte **Pacote Blender** quando todas as falas tiverem áudio atual. O ZIP inclui `timeline.json`, `captions.srt`, `captions.vtt`, `narration.wav`, `audio/*.wav` e `blender_import.py`. Pacote pode conter avisos; não equivale a aprovação narrativa. IDs de planejamento detectam alterações de roteiro, perfis, áudio e configurações antes do download.
+6. Extraia o ZIP e, no terminal dentro da pasta extraída, execute:
+   ```powershell
+   blender -b --factory-startup --python blender_import.py -- timeline.json timing.blend
+   ```
+   Se Blender não estiver no PATH, use o caminho completo do executável. Abra `timing.blend`: resolução 1080×1920, FPS, frame final, marcadores de cenas, WAV na sequenciadora e manifesto embutido (Text Editor). Mantenha o WAV ao lado do arquivo. O script cria um projeto de timing vazio, não personagens, cenários, câmera ou animações. Foi validado em Blender 4.3.2, não em todas as versões.
+7. Limites: até 300 falas por timeline; montagem WAV de até 10 minutos (o objetivo permanece 2–3 min). Timestamps de palavra/caractere são usados somente quando alinháveis ao texto; caso contrário, os tempos são aproximados e marcados como estimados. Não há editor manual de cada palavra nesta versão.
 
 ## Windows
 Instale Python 3.11+ e Node.js 22+. No PowerShell, na raiz:
@@ -36,7 +49,7 @@ cd frontend
 npm ci
 npm run tauri -- dev
 ```
-O Tauri abre a mesma interface; o backend precisa ser iniciado separadamente. O instalador Windows completo e o empacotamento do backend estão pendentes. Não é necessário Blender para rodar esta fase.
+O Tauri abre a mesma interface; o backend precisa ser iniciado separadamente. O instalador Windows completo e o empacotamento do backend estão pendentes. Não é necessário Blender para usar a interface; ele é necessário para criar o arquivo de timing .blend.
 
 ## Linux/macOS
 `./scripts/start-dev.sh` ou inicie os serviços manualmente:
@@ -72,4 +85,4 @@ O smoke test MCP executa o handler real com um adaptador D1 de teste sobre SQLit
 O contrato canônico é o modelo Pydantic em backend/novela/models.py. Para regenerar o JSON Schema compartilhado na raiz: `(cd backend && python -c 'from novela.models import Story; import json; print(json.dumps(Story.model_json_schema(),ensure_ascii=False,indent=2))') > mcp/schema/story.json`.
 
 ## Limites e próximas fases
-A API é local e deve permanecer em loopback; não é um servidor de uso público multiusuário. Não exponha a porta 8765. Fila remota guarda roteiros em D1 (retenção/limpeza e multi-worker com lease serão implementados depois). Não há produção de vídeo, montagem de áudio em timeline, edição de assets, publicação automática, nem conexão Cloudflare provisionada automaticamente. A fase 2 mantém o contrato narrativo existente.
+A API é local e deve permanecer em loopback; não é um servidor de uso público multiusuário. Não exponha a porta 8765. Fila remota guarda roteiros em D1 (retenção/limpeza e multi-worker com lease serão implementados depois). Não há produção de vídeo, edição de assets, publicação automática, nem conexão Cloudflare provisionada automaticamente. As fases 2 e 3 mantêm o contrato narrativo existente. A próxima fase implementará o motor visual Blender e suas bibliotecas de personagens, cenários, câmeras e animações.

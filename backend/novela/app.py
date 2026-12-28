@@ -11,6 +11,7 @@ from pydantic import ValidationError
 from .models import Story
 from .store import Store
 from .voice import VoiceService, voice_router
+from .timeline import TimelineService, timeline_router
 
 log=logging.getLogger(__name__)
 ORIGINS=["http://localhost:5173","http://127.0.0.1:5173","http://tauri.localhost","https://tauri.localhost","tauri://localhost","http://localhost:1420","http://127.0.0.1:1420"]
@@ -46,11 +47,14 @@ def make_app(db_path=None, voice_provider=None):
         finally:
             task.cancel()
             await asyncio.gather(task,return_exceptions=True)
-    app=FastAPI(title="Novela AI Studio",version="0.2.0",lifespan=lifespan)
+    app=FastAPI(title="Novela AI Studio",version="0.3.0",lifespan=lifespan)
     app.state.store=store
     voice=VoiceService(store,voice_provider)
     app.state.voice=voice
     app.include_router(voice_router(voice))
+    timeline=TimelineService(voice)
+    app.state.timeline=timeline
+    app.include_router(timeline_router(timeline))
     app.add_middleware(TrustedHostMiddleware,allowed_hosts=["localhost","127.0.0.1","testserver"])
     app.add_middleware(CORSMiddleware,allow_origins=ORIGINS,allow_methods=["GET","POST","PUT"],allow_headers=["Content-Type","X-Novela-Client"])
     @app.middleware("http")
@@ -62,7 +66,7 @@ def make_app(db_path=None, voice_provider=None):
         return await call_next(request)
     @app.get("/api/health")
     def health():
-        return {"status":"ok","version":"0.2.0","mode":"hybrid","remote_configured":bool(os.getenv("NOVELA_REMOTE_URL") and os.getenv("NOVELA_WORKER_TOKEN")),"tools":{"blender":bool(shutil.which("blender")),"ffmpeg":bool(shutil.which("ffmpeg"))},"voice_providers":["heygen_turbo","heygen_instant"],"voice_status":"configured" if voice.provider.configured else "not_configured"}
+        return {"status":"ok","version":"0.3.0","mode":"hybrid","remote_configured":bool(os.getenv("NOVELA_REMOTE_URL") and os.getenv("NOVELA_WORKER_TOKEN")),"tools":{"blender":bool(shutil.which("blender")),"ffmpeg":bool(shutil.which("ffmpeg"))},"voice_providers":["heygen_turbo","heygen_instant"],"voice_status":"configured" if voice.provider.configured else "not_configured"}
     @app.get("/api/schema")
     def schema(): return Story.model_json_schema()
     @app.get("/api/projects")
