@@ -1,5 +1,5 @@
-# Novela AI Studio · 0.5.0
-Orquestrador de produção de histórias animadas, Hybrid Mode. O ChatGPT prepara roteiro e direção; o aplicativo local importa e organiza. A fase 2 adiciona HeyGen Turbo/Instant; a fase 3 calcula a timeline, sincroniza legendas, monta a narração e prepara um arquivo de timing para Blender. A fase 4 gera cenas 3D estilizadas no Blender e vídeo visual; a fase 5 monta narração, legendas, trilhas opcionais e MP4 final localmente. Nenhuma síntese paga ocorre sem confirmação local.
+# Novela AI Studio · 0.5.1
+Orquestrador de produção de histórias animadas, Hybrid Mode. O ChatGPT prepara roteiro e direção; o aplicativo local importa e organiza. A fase 2 adiciona HeyGen Turbo/Instant; a fase 3 calcula a timeline, sincroniza legendas, monta a narração e prepara um arquivo de timing para Blender. A fase 4 gera cenas 3D estilizadas no Blender e vídeo visual; a fase 5 monta narração, legendas, trilhas opcionais e MP4 final localmente. A fase 5.1 adiciona a direção sonora adaptativa e uma biblioteca de áudio compartilhada. Nenhuma síntese paga ocorre sem confirmação local.
 
 ## Fase 1
 - Aplicativo React/TypeScript, API FastAPI em loopback (127.0.0.1:8765), SQLite local em `~/.novela-ai/studio.sqlite3`.
@@ -59,6 +59,15 @@ Orquestrador de produção de histórias animadas, Hybrid Mode. O ChatGPT prepar
 7. Clique **Montar vídeo final**. Um job local por vez, com cancelamento, progresso FFmpeg, log, manifesto e resultado verificado. Baixe MP4 H.264/AAC, SRT e ASS. Os ajustes de trabalhos anteriores podem ser reutilizados pela interface. O resultado é conferido com FFprobe após render; nenhuma publicação automática.
 8. Os arquivos ficam em `~/.novela-ai/assembly/<job-id>/` e áudios em `~/.novela-ai/assembly/assets/` (ou ao lado do banco configurado). Os jobs são persistidos, reinício marca interrompidos e a limpeza dos arquivos é manual.
 9. Requer FFmpeg e FFprobe no PATH, FFmpeg com libx264, AAC, libass (para legendas/regra), sidechaincompress e alimiter. Testado no FFmpeg 7.1.6; Windows e render Full HD de 2–3 minutos ainda precisam de validação real. Nenhum crédito adicional de IA é usado na montagem.
+
+## Fase 5.1 — Smart Sound Engine
+- Na aba **Som**, importe músicas instrumentais, efeitos e ambientes de sua autoria ou com licença adequada. A biblioteca é compartilhada entre projetos; os arquivos convertidos ficam localmente em `~/.novela-ai/assembly/sound-library/` e o catálogo no SQLite. Ouça, filtre, renomeie, classifique e arquive os itens. Registre a origem/licença no campo de origem. Os formatos e limites são os mesmos da fase 5. O catálogo começa vazio; não há downloads nem geração automática de música.
+- O motor interpreta as etapas do roteiro e, em cenas intermediárias, emoções explícitas das falas. Sugere curiosidade na regra, comédia nos exemplos, tristeza/tensão no problema, esperança e tensão nas tentativas, revelação no twist e alegria no desfecho. Seleciona faixas por categoria de forma determinística por projeto; se não houver categoria específica, tenta música neutra. Ambientes são sugeridos por palavras-chave de localização, e efeitos por eventos narrativos. A direção é heurística e não analisa semanticamente o áudio.
+- Revise a timeline de três pistas (música, efeitos, ambiente), selecione arquivos, edite seus intervalos, ganhos, repetição e fades e aprove o plano. Regiões musicais adjacentes recebem crossfade, e regiões consecutivas com a mesma faixa/ganho são unificadas para não reiniciar a música. O ganho inicial de música é 12%, de ambientes 8%, e efeitos 25–35%. Espaços sem arquivo disponível ficam silenciosos e são indicados; importar novos arquivos não altera automaticamente um plano aprovado.
+- Na aba **Montagem**, selecione **Adaptativo** (padrão da interface), usando o plano aprovado da timeline atual. FFmpeg mistura as pistas com ducking na música durante as falas, fades e limitador, preservando os frames e o alinhamento. O modo **Manual** mantém a montagem da fase 5 e pode ser usado sem biblioteca. Os efeitos manuais, quando configurados, são adicionais.
+- Alterações na timeline exigem nova aprovação; arquivar um áudio usado ou alterar seu tipo invalida a aprovação. O plano e seus ativos entram no manifesto da montagem. Até 60 regiões por plano, 180 s de duração; o motor não gera música nem efeitos por IA. A sugestão de catálogo inicial está em [docs/sound-library-starter.md](docs/sound-library-starter.md).
+- Validação automatizada: seleção de arco emocional, crossfade, importação e edição de catálogo, versionamento do plano e render audiovisual real com FFmpeg. Não foram avaliadas faixas musicais reais nem exportações completas de 2–3 minutos em Windows.
+
 
 ## Windows
 Instale Python 3.11+ e Node.js 22+. No PowerShell, na raiz:

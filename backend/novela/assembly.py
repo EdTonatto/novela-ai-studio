@@ -20,11 +20,12 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .timeline import assemble_master, subtitle_text
 from .voice import fingerprint, utc
+from .sound import Cue, SoundService, region_windows
 
 MAX_UPLOAD=40*1024*1024
 MAX_SECONDS=600
 FORMATS={".wav":"wav",".mp3":"mp3",".m4a":"mov",".aac":"aac",".ogg":"ogg",".flac":"flac"}
-VERSION="assembly-1.0"
+VERSION="assembly-1.1"
 
 class Effect(BaseModel):
     model_config=ConfigDict(extra="forbid")
@@ -34,6 +35,8 @@ class Effect(BaseModel):
 
 class Mix(BaseModel):
     model_config=ConfigDict(extra="forbid")
+    sound_mode: Literal["manual","adaptive"]="manual"
+    sound_plan_id: str|None=Field(default=None,pattern=r"^[0-9a-f]{64}$")
     voice_gain: float=Field(default=1,ge=0,le=2)
     music_id: uuid.UUID|None=None
     music_gain: float=Field(default=.12,ge=0,le=1)
@@ -129,7 +132,7 @@ def verify_video(path,plan,final=False):
         if abs(float(audio.get("duration",info["format"]["duration"]))-secs(plan))>.1:raise ValueError("Duração de áudio incorreta.")
     return {"width":w,"height":h,"fps":plan["fps"],"frames":int(frames),"duration_seconds":vdur}
 
-def filter_graph(plan,mix,assets):
+def filter_graph(plan,mix,assets,sound_cues=None):
     duration=secs(plan)
     # Keep the exact video frame count. Dips are fades in/out at existing cuts (no overlap).
     vf=[]
@@ -143,7 +146,29 @@ def filter_graph(plan,mix,assets):
     graph=["[0:v]"+(",".join(vf) if vf else "null")+"[vout]"]
     voice=f"[1:a]aresample=48000,aformat=channel_layouts=stereo,volume={mix.voice_gain},apad,atrim=duration={duration}"
     inputs=[];labels=[];index=2
-    if mix.music_id:
+    if mix.sound_mode=="adaptive":
+        windows=region_windows(sound_cues or [])
+        music=[w for w in windows if w[0].kind=="music"]
+        graph.append(voice+(",asplit=2[voice][side]" if music and mix.duck_music else "[voice]"))
+        bed_labels=[]
+        for n,(cue,a,b,fadein,fadeout) in enumerate(windows):
+            span=(b-a)/1000
+            inputs.append((assets[str(cue.asset_id)],cue.loop))
+            g=f"[{index}:a]aresample=48000,aformat=channel_layouts=stereo,apad,atrim=duration={span},asetpts=PTS-STARTPTS,volume={cue.gain}"
+            if fadein:g+=f",afade=t=in:st=0:d={fadein/1000}"
+            if fadeout:g+=f",afade=t=out:st={(b-a-fadeout)/1000}:d={fadeout/1000}"
+            label=f"[bed{n}]"
+            graph.append(g+f",adelay={a}:all=1,apad,atrim=duration={duration}"+label)
+            if cue.kind=="music":bed_labels.append(label)
+            else:labels.append(label)
+            index+=1
+        if bed_labels:
+            graph.append("".join(bed_labels)+f"amix=inputs={len(bed_labels)}:duration=longest:normalize=0[musicraw]")
+            if mix.duck_music:
+                graph.append("[musicraw][side]sidechaincompress=threshold=0.035:ratio=5:attack=18:release=250[music]")
+                labels.append("[music]")
+            else:labels.append("[musicraw]")
+    elif mix.music_id:
         graph.append(voice+(",asplit=2[voice][side]" if mix.duck_music else "[voice]"))
         aid=str(mix.music_id);inputs.append((assets[aid],mix.music_loop))
         m=f"[{index}:a]aresample=48000,aformat=channel_layouts=stereo,volume={mix.music_gain},apad,atrim=duration={duration}"
@@ -172,6 +197,7 @@ class AssemblyService:
             db.executescript("""CREATE TABLE IF NOT EXISTS assembly_assets(id TEXT PRIMARY KEY,project_id TEXT NOT NULL,name TEXT NOT NULL,duration REAL NOT NULL,created_at TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS assembly_jobs(id TEXT PRIMARY KEY,project_id TEXT NOT NULL,plan_id TEXT NOT NULL,visual_job_id TEXT NOT NULL,status TEXT NOT NULL,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,error TEXT);
             UPDATE assembly_jobs SET status='interrupted',error='Backend reiniciado; inicie nova montagem.' WHERE status IN ('queued','running');""")
+        self.sound=SoundService(self)
     def asset_path(self,aid):return self.assets/(str(uuid.UUID(aid))+".wav")
     def jobdir(self,jid):return self.root/str(uuid.UUID(jid))
     def list_assets(self,id):
@@ -251,22 +277,32 @@ class AssemblyService:
         movie=self.visual.jobdir(jid)/"movie.mp4"
         if not movie.is_file():raise HTTPException(404,"Vídeo visual não encontrado.")
         mix=body.mix
+        sound=None
+        if mix.sound_mode=="adaptive":
+            sound=self.sound.approved(id,plan["plan_id"],mix.sound_plan_id)
         if any(e.start_ms>=plan["duration_ms"] for e in mix.effects):raise HTTPException(400,"Efeito fora da timeline.")
         assets={}
-        for aid in ([mix.music_id] if mix.music_id else [])+[e.asset_id for e in mix.effects]:
+        for aid in ([mix.music_id] if mix.music_id and mix.sound_mode=="manual" else [])+[e.asset_id for e in mix.effects]:
             self.asset(id,str(aid));assets[str(aid)]=self.asset_path(str(aid))
+        local_assets=[self.asset(id,a) for a in assets]
+        sound_assets=[]
+        if sound:
+            for cue in sound["cues"]:
+                aid=cue["asset_id"]
+                if aid and aid not in assets:
+                    sound_assets.append(self.sound.asset(aid,active=True));assets[aid]=self.sound.path(aid)
         if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):raise HTTPException(503,"FFmpeg/FFprobe não encontrados.")
         with self.lock:
             if self.active:raise HTTPException(409,"Já existe montagem em execução.")
             job=str(uuid.uuid4());root=self.jobdir(job);root.mkdir()
-            manifest={"version":VERSION,"project_id":id,"timeline":plan,"visual_plan_id":visual["plan_id"],"visual_job_id":jid,"mix":mix.model_dump(mode="json"),"assets":[self.asset(id,a) for a in assets]}
+            manifest={"version":VERSION,"project_id":id,"timeline":plan,"visual_plan_id":visual["plan_id"],"visual_job_id":jid,"mix":mix.model_dump(mode="json"),"assets":local_assets,"sound":sound,"sound_assets":sound_assets}
             manifest["assembly_id"]=fingerprint(manifest)
             (root/"manifest.json").write_text(json.dumps(manifest,ensure_ascii=False,indent=2),encoding="utf8")
             with self.store.connect() as db:db.execute("INSERT INTO assembly_jobs VALUES(?,?,?,?,?,?,?,NULL)",(job,id,plan["plan_id"],jid,"queued",utc(),utc()))
             self.active=job;self.cancelled=False
-            self.worker=threading.Thread(target=self.run,args=(job,plan,mix,movie,assets),daemon=True);self.worker.start()
+            self.worker=threading.Thread(target=self.run,args=(job,plan,mix,movie,assets,sound),daemon=True);self.worker.start()
         return self.get(id,job)
-    def run(self,jid,plan,mix,movie,assets):
+    def run(self,jid,plan,mix,movie,assets,sound=None):
         root=self.jobdir(jid);self.status(jid,"running")
         try:
             verify_video(movie,plan)
@@ -274,7 +310,7 @@ class AssemblyService:
             assemble_master(plan,paths,root/"narration.wav")
             (root/"captions.ass").write_text(make_ass(plan,mix),encoding="utf8")
             (root/"captions.srt").write_text(subtitle_text(plan,"srt"),encoding="utf8")
-            graph,inputs=filter_graph(plan,mix,assets)
+            graph,inputs=filter_graph(plan,mix,assets,[Cue.model_validate(c) for c in sound["cues"]] if sound else None)
             cmd=["ffmpeg","-v","warning","-nostdin","-y","-threads","4","-i",str(movie.resolve()),"-i","narration.wav"]
             for path,loop in inputs:
                 if loop:cmd+=["-stream_loop","-1"]
