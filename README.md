@@ -1,5 +1,5 @@
-# Novela AI Studio · 0.1.0
-Orquestrador de produção de histórias animadas, Hybrid Mode. O ChatGPT prepara roteiro e direção; o aplicativo local importa e organiza. O render Blender, HeyGen Turbo/Instant, sincronização e montagem virão em fases posteriores. Não há chamadas pagas nesta fase.
+# Novela AI Studio · 0.2.0
+Orquestrador de produção de histórias animadas, Hybrid Mode. O ChatGPT prepara roteiro e direção; o aplicativo local importa e organiza. A fase 2 adiciona HeyGen Turbo/Instant. O render Blender, sincronização e montagem virão em fases posteriores. Nenhuma síntese paga ocorre sem confirmação local.
 
 ## Fase 1
 - Aplicativo React/TypeScript, API FastAPI em loopback (127.0.0.1:8765), SQLite local em `~/.novela-ai/studio.sqlite3`.
@@ -7,6 +7,22 @@ Orquestrador de produção de histórias animadas, Hybrid Mode. O ChatGPT prepar
 - MCP remoto (Cloudflare Worker + D1), com fila persistente, request_key idempotente, status e importação automática por polling local (15 s). Um único computador consumidor por fila nesta versão.
 - Shell Tauri 2 (desenvolvimento, sem instalador e sem sidecar empacotado).
 - A estrutura narrativa v1 representa 11 beats: 1 regra (até 2s), 4 exemplos, problema, 3 tentativas, twist e final (20s ou mais). Os beats poderão receber subcenas de direção na fase de timeline. Validação estrutural não garante coerência ou duração real das falas.
+
+## Fase 2 — voz (Hybrid)
+- Na aba **Vozes**, vincule um ID HeyGen ativo a cada personagem. O catálogo oferece vozes públicas e privadas; é possível ouvir a prévia quando disponível.
+- Configure o modelo Instant ou Turbo por projeto ou selecione Smart para manter uma preferência por personagem. Smart começa em Instant e não escolhe automaticamente o vencedor: compare uma fala por A/B, ouça e escolha a preferência. Vozes profissionais são restritas ao Instant.
+- Direção por fala usa emotion, pace e estágio narrativo para ajustar velocidade, variação de tom e expressividade (não interpreta automaticamente toda acting_note; a nota é exibida para revisão). Parâmetros são heurísticas ajustáveis.
+- Estime o custo via API HeyGen antes de confirmar. Estimativa expira em 10 minutos; não é cobrança final. Cache por texto, voz e parâmetros evita cobranças repetidas; regeneração explícita pode cobrar novamente. Falha incerta interrompe a fila; confira o uso no HeyGen antes de regenerar.
+- WAVs locais em `~/.novela-ai/voices/` (ou pasta do banco configurado), metadados e timings em SQLite; duração medida do WAV. Timings podem estar indisponíveis dependendo da resposta. API de áudio permite ouvir e usar o material localmente.
+- Para configurar a credencial, no mesmo terminal PowerShell antes de iniciar o app:
+  ```powershell
+  $secret = Read-Host "Chave HeyGen" -AsSecureString
+  $env:HEYGEN_API_KEY = [System.Net.NetworkCredential]::new("", $secret).Password
+  ```
+  Não envie a chave pelo chat nem a inclua no repositório; ela permanece no ambiente do processo backend.
+- O adaptador usa a API oficial v3, com `heygen-voice-1` e `heygen-voice-1-turbo`. Testes usam provider simulado, sem chamadas pagas. Integração real deve ser validada com uma primeira fala pequena aprovada por você.
+- Pipeline futuro: os timings e duração real alimentam a timeline; geração de legendas, alinhamento de cenas e Blender ainda não estão implementados.
+- A interface de provider permite adicionar ElevenLabs depois; nenhum serviço ElevenLabs é chamado hoje.
 
 ## Windows
 Instale Python 3.11+ e Node.js 22+. No PowerShell, na raiz:
@@ -56,4 +72,4 @@ O smoke test MCP executa o handler real com um adaptador D1 de teste sobre SQLit
 O contrato canônico é o modelo Pydantic em backend/novela/models.py. Para regenerar o JSON Schema compartilhado na raiz: `(cd backend && python -c 'from novela.models import Story; import json; print(json.dumps(Story.model_json_schema(),ensure_ascii=False,indent=2))') > mcp/schema/story.json`.
 
 ## Limites e próximas fases
-A API é local e deve permanecer em loopback; não é um servidor de uso público multiusuário. Não exponha a porta 8765. Fila remota guarda roteiros em D1 (retenção/limpeza e multi-worker com lease serão implementados depois). Não há produção de áudio ou vídeo, edição de assets, publicação automática, nem conexão Cloudflare provisionada automaticamente. A fase 2 implementará adaptadores HeyGen Turbo/Instant, cache de áudio e testes A/B sem alterar o contrato narrativo existente.
+A API é local e deve permanecer em loopback; não é um servidor de uso público multiusuário. Não exponha a porta 8765. Fila remota guarda roteiros em D1 (retenção/limpeza e multi-worker com lease serão implementados depois). Não há produção de vídeo, montagem de áudio em timeline, edição de assets, publicação automática, nem conexão Cloudflare provisionada automaticamente. A fase 2 mantém o contrato narrativo existente.
