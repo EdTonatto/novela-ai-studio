@@ -241,7 +241,7 @@ class VoiceService:
             unit=item["cost"]["unit"]
             if unit:totals[unit]=totals.get(unit,0)+item["cost"]["amount"]
         return {"id":qid,"expires_at":expires,"count":len(items),"new_calls":sum(i["cached_id"] is None for i in items),"characters":sum(i["characters"] for i in items if i["cached_id"] is None),"totals":totals,"items":[{k:v for k,v in i.items() if k!="payload"} for i in items]}
-    async def generate(self,id,req):
+    async def generate(self,id,req,should_stop=None):
         async with self.lock:
             p,story=self.project(id);profiles=self.profiles(id);lines=self.lines(story)
             with self.store.connect() as db:
@@ -257,6 +257,7 @@ class VoiceService:
                 db.execute("UPDATE voice_quotes SET consumed=1 WHERE id=?",(req.quote_id,))
             results=[]
             for item in items:
+                if should_stop and should_stop():return {"clips":results,"error":"Produção interrompida antes da próxima fala."}
                 prior=self.find(id,item["signature"])
                 if not item["regenerate"] and prior:
                     if not prior["audio_available"]:return {"clips":results,"error":"Tentativa anterior incerta; confira o uso."}

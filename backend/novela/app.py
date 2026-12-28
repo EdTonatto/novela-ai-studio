@@ -17,6 +17,7 @@ from .visual_library import library_router
 from .assembly import AssemblyService, assembly_router
 from .sound import sound_router
 from .story_intelligence import Intelligence, story_router
+from .production import ProductionService, production_router
 
 log=logging.getLogger(__name__)
 ORIGINS=["http://localhost:5173","http://127.0.0.1:5173","http://tauri.localhost","https://tauri.localhost","tauri://localhost","http://localhost:1420","http://127.0.0.1:1420"]
@@ -48,13 +49,15 @@ def make_app(db_path=None, voice_provider=None):
     @asynccontextmanager
     async def lifespan(app):
         task=asyncio.create_task(poll())
+        production_task=asyncio.create_task(production.run())
         try: yield
         finally:
             task.cancel()
-            await asyncio.gather(task,return_exceptions=True)
+            production_task.cancel()
+            await asyncio.gather(task,production_task,return_exceptions=True)
             await asyncio.to_thread(visual.shutdown)
             await asyncio.to_thread(assembly.shutdown)
-    app=FastAPI(title="Novela AI Studio",version="0.8.0",lifespan=lifespan)
+    app=FastAPI(title="Novela AI Studio",version="0.9.0",lifespan=lifespan)
     app.state.store=store
     voice=VoiceService(store,voice_provider)
     app.state.voice=voice
@@ -62,7 +65,8 @@ def make_app(db_path=None, voice_provider=None):
     timeline=TimelineService(voice)
     app.state.timeline=timeline
     app.include_router(timeline_router(timeline))
-    app.include_router(story_router(Intelligence(store,timeline)))
+    intelligence=Intelligence(store,timeline)
+    app.include_router(story_router(intelligence))
     visual=VisualService(timeline)
     app.state.visual=visual
     app.include_router(visual_router(visual))
@@ -71,6 +75,9 @@ def make_app(db_path=None, voice_provider=None):
     app.state.assembly=assembly
     app.include_router(assembly_router(assembly))
     app.include_router(sound_router(assembly.sound))
+    production=ProductionService(store,voice,timeline,visual,assembly,intelligence)
+    app.state.production=production
+    app.include_router(production_router(production))
     app.add_middleware(TrustedHostMiddleware,allowed_hosts=["localhost","127.0.0.1","testserver"])
     app.add_middleware(CORSMiddleware,allow_origins=ORIGINS,allow_methods=["GET","POST","PUT"],allow_headers=["Content-Type","X-Novela-Client"])
     @app.middleware("http")
@@ -82,7 +89,7 @@ def make_app(db_path=None, voice_provider=None):
         return await call_next(request)
     @app.get("/api/health")
     def health():
-        return {"status":"ok","version":"0.8.0","mode":"hybrid","remote_configured":bool(os.getenv("NOVELA_REMOTE_URL") and os.getenv("NOVELA_WORKER_TOKEN")),"tools":{"blender":bool(shutil.which("blender")),"ffmpeg":bool(shutil.which("ffmpeg"))},"voice_providers":["heygen_turbo","heygen_instant"],"voice_status":"configured" if voice.provider.configured else "not_configured"}
+        return {"status":"ok","version":"0.9.0","mode":"hybrid","remote_configured":bool(os.getenv("NOVELA_REMOTE_URL") and os.getenv("NOVELA_WORKER_TOKEN")),"tools":{"blender":bool(shutil.which("blender")),"ffmpeg":bool(shutil.which("ffmpeg"))},"voice_providers":["heygen_turbo","heygen_instant"],"voice_status":"configured" if voice.provider.configured else "not_configured"}
     @app.get("/api/schema")
     def schema(): return Story.model_json_schema()
     @app.get("/api/projects")
