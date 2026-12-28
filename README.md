@@ -192,3 +192,8 @@ A API é local e deve permanecer em loopback; não é um servidor de uso públic
   ```
   O resultado fica em `frontend/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/`. Para gerar apenas ícones de desenvolvimento: `python scripts/build-backend.py --icons-only`.
 - Smoke do código-fonte (sem PyInstaller e sem credenciais reais): `python scripts/smoke-backend.py --source`. Para a distribuição, consulte [Tauri resources](https://v2.tauri.app/develop/resources/), [PyInstaller](https://pyinstaller.org/en/stable/runtime-information.html) e [DPAPI](https://learn.microsoft.com/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata).
+
+### Deploy do MCP — conta Cloudflare do projeto
+O D1 `novela-ai-mcp` fornecido pelo proprietário está vinculado em `mcp/wrangler.toml`. Endpoint esperado do Worker: `https://novela-ai-mcp.edtonatto.workers.dev` (Studio: URL base sem caminho; cliente MCP: `/mcp`).
+
+O workflow manual **Deploy Novela MCP** aplica migrações, publica e verifica a fila autenticada. Configure os seguintes **repository secrets** no GitHub, sem expor valores: `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` (com permissões Workers Scripts Write e D1 Write na conta correta), `MCP_TOKEN` e `WORKER_TOKEN` (segredos diferentes e aleatórios, mínimo 32 caracteres). Execute o workflow na main em Actions. Não reutilize tokens de outros projetos. Nenhum roteiro é criado pelo smoke de deploy. O MCP ainda usa autenticação Bearer estática; o Studio usa exclusivamente WORKER_TOKEN e o cliente MCP exclusivamente MCP_TOKEN. Se o cliente ChatGPT exigir OAuth, será necessário configurar um fluxo compatível antes de conectar.

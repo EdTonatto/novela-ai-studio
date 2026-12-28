@@ -1,0 +1,72 @@
+name: Deploy Novela MCP
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: novela-mcp-production
+  cancel-in-progress: false
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: mcp
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: mcp/package-lock.json
+      - run: npm ci
+      - run: npm run check && npm test
+      - name: Apply D1 migrations and deploy authenticated Worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          MCP_TOKEN: ${{ secrets.MCP_TOKEN }}
+          WORKER_TOKEN: ${{ secrets.WORKER_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for name in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID MCP_TOKEN WORKER_TOKEN; do
+            if [[ -z "${!name}" ]]; then echo "::error::Missing repository secret: $name"; exit 1; fi
+          done
+          if [[ ${#MCP_TOKEN} -lt 32 || ${#WORKER_TOKEN} -lt 32 || "$MCP_TOKEN" == "$WORKER_TOKEN" ]]; then
+            echo "::error::MCP_TOKEN and WORKER_TOKEN must be distinct, at least 32 characters."
+            exit 1
+          fi
+          secret_file="$(mktemp)"
+          chmod 600 "$secret_file"
+          trap 'rm -f "$secret_file"' EXIT
+          node -e 'const fs=require("node:fs");fs.writeFileSync(process.argv[1],JSON.stringify({MCP_TOKEN:process.env.MCP_TOKEN,WORKER_TOKEN:process.env.WORKER_TOKEN}))' "$secret_file"
+          npx wrangler d1 migrations apply novela-ai-mcp --remote
+          npx wrangler deploy --secrets-file "$secret_file"
+      - name: Verify public health, authenticated queue and MCP tools
+        env:
+          MCP_TOKEN: ${{ secrets.MCP_TOKEN }}
+          WORKER_TOKEN: ${{ secrets.WORKER_TOKEN }}
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'JS'
+          const url = "https://novela-ai-mcp.edtonatto.workers.dev";
+          for (let i = 0; i < 8; i++) {
+            try {
+              const health = await fetch(url+"/health",{signal:AbortSignal.timeout(10000)});
+              const anonymous = await fetch(url+"/worker/jobs",{signal:AbortSignal.timeout(10000)});
+              const worker = await fetch(url+"/worker/jobs", {headers:{Authorization:"Bearer "+process.env.WORKER_TOKEN},signal:AbortSignal.timeout(10000)});
+              const tools = await fetch(url+"/mcp",{method:"POST",headers:{Authorization:"Bearer "+process.env.MCP_TOKEN,Accept:"application/json, text/event-stream","Content-Type":"application/json"},body:JSON.stringify({jsonrpc:"2.0",id:1,method:"tools/list",params:{}}),signal:AbortSignal.timeout(10000)});
+              const wrongToken = await fetch(url+"/mcp",{method:"POST",headers:{Authorization:"Bearer "+process.env.WORKER_TOKEN,Accept:"application/json, text/event-stream","Content-Type":"application/json"},body:JSON.stringify({jsonrpc:"2.0",id:2,method:"tools/list",params:{}}),signal:AbortSignal.timeout(10000)});
+              if(health.ok && (await health.json()).status==="ok" && anonymous.status===401 && worker.ok && Array.isArray((await worker.json()).jobs) && wrongToken.status===401 && tools.ok && (await tools.json()).result?.tools?.length===3){
+                console.log("Health, access control, and authenticated queue verified.");
+                process.exit(0);
+              }
+            } catch {}
+            await new Promise(resolve=>setTimeout(resolve,5000));
+          }
+          console.error("Worker endpoint verification failed. Check deployment and subdomain.");
+          process.exit(1);
+          JS

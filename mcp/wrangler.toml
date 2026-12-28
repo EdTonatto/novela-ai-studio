@@ -6,5 +6,5 @@ compatibility_flags = ["nodejs_compat"]
 [[d1_databases]]
 binding = "DB"
 database_name = "novela-ai-mcp"
-database_id = "REPLACE_WITH_D1_DATABASE_ID"
+database_id = "55106cfa-c53e-4bf0-89b7-6497d6c399f9"
 migrations_dir = "migrations"
