@@ -1,4 +1,4 @@
-# Novela AI Studio · 0.7.0
+# Novela AI Studio · 0.8.0
 Orquestrador de produção de histórias animadas, Hybrid Mode. O ChatGPT prepara roteiro e direção; o aplicativo local importa e organiza. A fase 2 adiciona HeyGen Turbo/Instant; a fase 3 calcula a timeline, sincroniza legendas, monta a narração e prepara um arquivo de timing para Blender. A fase 4 gera cenas 3D estilizadas no Blender e vídeo visual; a fase 5 monta narração, legendas, trilhas opcionais e MP4 final localmente. A fase 5.1 adiciona a direção sonora adaptativa e uma biblioteca de áudio compartilhada. A fase 5.2 permite importar e exportar pacotes sonoros, editar metadados e acompanhar uso. Nenhuma síntese paga ocorre sem confirmação local.
 
 ## Fase 1
@@ -152,3 +152,10 @@ O contrato canônico é o modelo Pydantic em backend/novela/models.py. Para rege
 
 ## Limites e próximas fases
 A API é local e deve permanecer em loopback; não é um servidor de uso público multiusuário. Não exponha a porta 8765. Fila remota guarda roteiros em D1 (retenção/limpeza e multi-worker com lease serão implementados depois). O motor visual produz MP4 silencioso; a fase 5 monta o MP4 audiovisual final. Publicação automática, biblioteca de áudio gerada por IA, lip-sync fonético e instalador distribuível continuam pendentes. As fases 2–7 mantêm o contrato narrativo existente. A conexão Cloudflare ainda requer provisionamento.
+
+## Fase 8 — Story Intelligence Engine
+- **Projetos → Criar história**: quatro roteiros originais de partida (feriados, amizade, família e saudade), sem API. Escolha a criança e a duração; o gerador respeita a estrutura de 11 beats do contrato v1. O modo automático evita modelos semelhantes na memória recente; quando eles se esgotam, use o briefing livre. Não é um LLM e não inventa indefinidamente novos enredos.
+- **Preparar briefing ChatGPT**: copia tema, protagonista, duração, formato, regras narrativas e até 20 resumos recentes. Cole no ChatGPT para criar um roteiro novo. A importação continua usando JSON v1 ou o MCP existente; nenhuma chamada externa é automática.
+- **História**: análise editorial heurística de estrutura, ritmo, perspectiva, tentativas, twist, final e originalidade textual. A duração usa a timeline atual (áudio real quando completo, estimativa/mista quando não); não prevê retenção, não prova lógica semântica nem mede qualidade da atuação. A revisão humana e a prévia visual continuam essenciais.
+- Bíblia narrativa, checklist e notas ficam no SQLite local por revisão. A aprovação exige todos os critérios marcados e ausência de bloqueios objetivos; uma nova edição do roteiro exige nova revisão. Bloqueios de timing posteriores invalidam o estado efetivo enquanto persistirem. A aprovação editorial não impede outras etapas nem significa que o vídeo foi renderizado.
+- Memória local consulta até 200 projetos e 200 revisões aprovadas; compara texto por palavras e sequência, mostra até 10 correspondências e 50 registros recentes. Sinônimos, traduções ou estruturas parecidas podem passar despercebidos; não é deduplicação semântica. Nenhum dado é enviado fora do Studio automaticamente. O briefing inclui resumos locais apenas quando você copia e usa.
