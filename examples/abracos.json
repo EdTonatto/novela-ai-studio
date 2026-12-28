@@ -1,0 +1,193 @@
+{
+  "schema_version": "1.0",
+  "title": "Nesta cidade, abraços custam moedas",
+  "language": "pt-BR",
+  "style": "blocky-original-3d",
+  "target_duration_seconds": 150,
+  "aspect_ratio": "9:16",
+  "voice_mode": "smart",
+  "rule": "Quem inicia um abraço paga moedas.",
+  "new_rule": "Abraços iniciados simultaneamente não cobram moedas.",
+  "synopsis": "Lucas encontra uma brecha para abraçar sua mãe.",
+  "characters": [
+    {
+      "id": "lucas",
+      "name": "Lucas",
+      "role": "protagonista",
+      "visual": "Criança com camiseta azul e cabelo castanho"
+    },
+    {
+      "id": "mae",
+      "name": "Mãe",
+      "role": "mãe",
+      "visual": "Cabelo castanho, vestido verde"
+    }
+  ],
+  "scenes": [
+    {
+      "id": "s01",
+      "stage": "rule",
+      "duration_seconds": 2,
+      "location": "Minha rua",
+      "visual_direction": "Cena 3D blocada original",
+      "lines": [
+        {
+          "character_id": "lucas",
+          "text": "Nesta cidade, abraços custam moedas.",
+          "kind": "narration",
+          "emotion": "neutral"
+        }
+      ]
+    },
+    {
+      "id": "s02",
+      "stage": "example",
+      "duration_seconds": 3,
+      "location": "Parque",
+      "visual_direction": "Cena 3D blocada original",
+      "lines": [
+        {
+          "character_id": "lucas",
+          "text": "Meu amigo abraçou o cachorro até ficar sem moedas.",
+          "kind": "narration",
+          "emotion": "neutral"
+        }
+      ]
+    },
+    {
+      "id": "s03",
+      "stage": "example",
+      "duration_seconds": 3,
+      "location": "Escola",
+      "visual_direction": "Cena 3D blocada original",
+      "lines": [
+        {
+          "character_id": "lucas",
+          "text": "Na escola, a professora abraçou uma aluna.",
+          "kind": "narration",
+          "emotion": "neutral"
+        }
+      ]
+    },
+    {
+      "id": "s04",
+      "stage": "example",
+      "duration_seconds": 3,
+      "location": "Mansão",
+      "visual_direction": "Cena 3D blocada original",
+      "lines": [
+        {
+          "character_id": "lucas",
+          "text": "Os ricos faziam festas de abraços.",
+          "kind": "narration",
+          "emotion": "neutral"
+        }
+      ]
+    },
+    {
+      "id": "s05",
+      "stage": "example",
+      "duration_seconds": 3,
+      "location": "Rua",
+      "visual_direction": "Cena 3D blocada original",
+      "lines": [
+        {
+          "character_id": "lucas",
+          "text": "Eu acenava se não tinha moedas.",
+          "kind": "narration",
+          "emotion": "neutral"
+        }
+      ]
+    },
+    {
+      "id": "s06",
+      "stage": "problem",
+      "duration_seconds": 11,
+      "location": "Hospital",
+      "visual_direction": "Cena 3D blocada original",
+      "lines": [
+        {
+          "character_id": "lucas",
+          "text": "Minha mãe estava no hospital. Eu queria abraçá-la, mas estava sem moedas.",
+          "kind": "narration",
+          "emotion": "neutral"
+        }
+      ]
+    },
+    {
+      "id": "s07",
+      "stage": "attempt",
+      "duration_seconds": 23,
+      "location": "Rua",
+      "visual_direction": "Cena 3D blocada original",
+      "lines": [
+        {
+          "character_id": "lucas",
+          "text": "Vendi limonada. Choveu, e só consegui duas moedas.",
+          "kind": "narration",
+          "emotion": "neutral"
+        }
+      ]
+    },
+    {
+      "id": "s08",
+      "stage": "attempt",
+      "duration_seconds": 28,
+      "location": "Escola",
+      "visual_direction": "Cena 3D blocada original",
+      "lines": [
+        {
+          "character_id": "lucas",
+          "text": "Organizei um show. Ajudei outra criança com parte do dinheiro.",
+          "kind": "narration",
+          "emotion": "neutral"
+        }
+      ]
+    },
+    {
+      "id": "s09",
+      "stage": "attempt",
+      "duration_seconds": 31,
+      "location": "Hospital",
+      "visual_direction": "Cena 3D blocada original",
+      "lines": [
+        {
+          "character_id": "lucas",
+          "text": "Vendi meu ursinho. No hospital, o preço era o dobro.",
+          "kind": "narration",
+          "emotion": "neutral"
+        }
+      ]
+    },
+    {
+      "id": "s10",
+      "stage": "twist",
+      "duration_seconds": 23,
+      "location": "Hospital",
+      "visual_direction": "Cena 3D blocada original",
+      "lines": [
+        {
+          "character_id": "lucas",
+          "text": "Lembrei que a cobrança sempre era de quem começava o abraço. E se começássemos juntos?",
+          "kind": "narration",
+          "emotion": "neutral"
+        }
+      ]
+    },
+    {
+      "id": "s11",
+      "stage": "ending",
+      "duration_seconds": 20,
+      "location": "Casa",
+      "visual_direction": "Close no rosto em luz quente",
+      "lines": [
+        {
+          "character_id": "lucas",
+          "text": "Contamos até três. Nenhuma moeda sumiu. Hoje minha mãe está em casa e nos abraçamos todos os dias.",
+          "kind": "narration",
+          "emotion": "hopeful"
+        }
+      ]
+    }
+  ]
+}

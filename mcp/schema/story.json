@@ -1,0 +1,228 @@
+{
+  "$defs": {
+    "Character": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "pattern": "^[A-Za-z0-9_-]{1,64}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "maxLength": 100,
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "role": {
+          "default": "",
+          "title": "Role",
+          "type": "string"
+        },
+        "visual": {
+          "default": "",
+          "title": "Visual",
+          "type": "string"
+        },
+        "voice_profile": {
+          "default": "",
+          "title": "Voice Profile",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "title": "Character",
+      "type": "object"
+    },
+    "Line": {
+      "additionalProperties": false,
+      "properties": {
+        "character_id": {
+          "title": "Character Id",
+          "type": "string"
+        },
+        "text": {
+          "maxLength": 3000,
+          "minLength": 1,
+          "title": "Text",
+          "type": "string"
+        },
+        "kind": {
+          "default": "narration",
+          "enum": [
+            "narration",
+            "dialogue"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "emotion": {
+          "default": "neutral",
+          "title": "Emotion",
+          "type": "string"
+        },
+        "acting_note": {
+          "default": "",
+          "title": "Acting Note",
+          "type": "string"
+        },
+        "pace": {
+          "default": "normal",
+          "enum": [
+            "slow",
+            "normal",
+            "fast"
+          ],
+          "title": "Pace",
+          "type": "string"
+        }
+      },
+      "required": [
+        "character_id",
+        "text"
+      ],
+      "title": "Line",
+      "type": "object"
+    },
+    "Scene": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "pattern": "^[A-Za-z0-9_-]{1,64}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "stage": {
+          "enum": [
+            "rule",
+            "example",
+            "problem",
+            "attempt",
+            "twist",
+            "ending"
+          ],
+          "title": "Stage",
+          "type": "string"
+        },
+        "duration_seconds": {
+          "exclusiveMinimum": 0,
+          "maximum": 180,
+          "title": "Duration Seconds",
+          "type": "number"
+        },
+        "location": {
+          "default": "",
+          "title": "Location",
+          "type": "string"
+        },
+        "visual_direction": {
+          "default": "",
+          "title": "Visual Direction",
+          "type": "string"
+        },
+        "lines": {
+          "items": {
+            "$ref": "#/$defs/Line"
+          },
+          "maxItems": 100,
+          "title": "Lines",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "stage",
+        "duration_seconds"
+      ],
+      "title": "Scene",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": "1.0",
+      "default": "1.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "title": {
+      "maxLength": 200,
+      "minLength": 1,
+      "title": "Title",
+      "type": "string"
+    },
+    "language": {
+      "default": "pt-BR",
+      "title": "Language",
+      "type": "string"
+    },
+    "style": {
+      "default": "blocky-original-3d",
+      "title": "Style",
+      "type": "string"
+    },
+    "target_duration_seconds": {
+      "default": 150,
+      "maximum": 180,
+      "minimum": 120,
+      "title": "Target Duration Seconds",
+      "type": "integer"
+    },
+    "aspect_ratio": {
+      "const": "9:16",
+      "default": "9:16",
+      "title": "Aspect Ratio",
+      "type": "string"
+    },
+    "voice_mode": {
+      "default": "smart",
+      "enum": [
+        "turbo",
+        "instant",
+        "smart"
+      ],
+      "title": "Voice Mode",
+      "type": "string"
+    },
+    "rule": {
+      "default": "",
+      "title": "Rule",
+      "type": "string"
+    },
+    "new_rule": {
+      "default": "",
+      "title": "New Rule",
+      "type": "string"
+    },
+    "synopsis": {
+      "default": "",
+      "title": "Synopsis",
+      "type": "string"
+    },
+    "characters": {
+      "items": {
+        "$ref": "#/$defs/Character"
+      },
+      "maxItems": 80,
+      "title": "Characters",
+      "type": "array"
+    },
+    "scenes": {
+      "items": {
+        "$ref": "#/$defs/Scene"
+      },
+      "maxItems": 200,
+      "title": "Scenes",
+      "type": "array"
+    }
+  },
+  "required": [
+    "title"
+  ],
+  "title": "Story",
+  "type": "object"
+}
