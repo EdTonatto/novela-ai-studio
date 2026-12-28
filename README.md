@@ -1,5 +1,5 @@
-# Novela AI Studio · 0.3.0
-Orquestrador de produção de histórias animadas, Hybrid Mode. O ChatGPT prepara roteiro e direção; o aplicativo local importa e organiza. A fase 2 adiciona HeyGen Turbo/Instant; a fase 3 calcula a timeline, sincroniza legendas, monta a narração e prepara um arquivo de timing para Blender. A animação 3D e a montagem final virão depois. Nenhuma síntese paga ocorre sem confirmação local.
+# Novela AI Studio · 0.4.0
+Orquestrador de produção de histórias animadas, Hybrid Mode. O ChatGPT prepara roteiro e direção; o aplicativo local importa e organiza. A fase 2 adiciona HeyGen Turbo/Instant; a fase 3 calcula a timeline, sincroniza legendas, monta a narração e prepara um arquivo de timing para Blender. A fase 4 gera cenas 3D estilizadas no Blender e vídeo visual; a montagem final (narração + legendas + vídeo) virá depois. Nenhuma síntese paga ocorre sem confirmação local.
 
 ## Fase 1
 - Aplicativo React/TypeScript, API FastAPI em loopback (127.0.0.1:8765), SQLite local em `~/.novela-ai/studio.sqlite3`.
@@ -37,6 +37,18 @@ Orquestrador de produção de histórias animadas, Hybrid Mode. O ChatGPT prepar
    Se Blender não estiver no PATH, use o caminho completo do executável. Abra `timing.blend`: resolução 1080×1920, FPS, frame final, marcadores de cenas, WAV na sequenciadora e manifesto embutido (Text Editor). Mantenha o WAV ao lado do arquivo. O script cria um projeto de timing vazio, não personagens, cenários, câmera ou animações. Foi validado em Blender 4.3.2, não em todas as versões.
 7. Limites: até 300 falas por timeline; montagem WAV de até 10 minutos (o objetivo permanece 2–3 min). Timestamps de palavra/caractere são usados somente quando alinháveis ao texto; caso contrário, os tempos são aproximados e marcados como estimados. Não há editor manual de cada palavra nesta versão.
 
+## Fase 4 — motor visual local
+- Abra **Visual 3D**. O motor interpreta palavras-chave de localização, texto, personagem e estágio e sugere a direção. A interpretação é heurística; revise o storyboard antes de renderizar. O estilo inicial é 3D blocado original, não uma cópia de assets Roblox.
+- Personagens procedurais com proporção infantil/adulta, pele, cabelo (curto/longo/cacheado), camiseta e calça. Os perfis são consistentes em todas as cenas e salvos no SQLite. Outros estilos (realista, frutas humanoides etc.), importação de modelos externos e roupas complexas ficam para futuras fases.
+- Cenários: rua, parque, escola, hospital, casa, mansão e interior. Objetos: moedas, presente, ursinho, limonada, cão e livros. Selecione até 4 personagens e 4 objetos por cena. Os perfis e a direção podem ser editados sem alterar o contrato MCP v1.
+- Ações: repouso, gestos de fala, acenar, andar estilizado, tristeza, celebração, gesto de abraço; expressões e movimentação geradas por keyframes. Diálogos têm movimento aproximado de boca conforme o intervalo da fala, sem lip-sync fonético; narração em off não move a boca. Não é motion capture, simulação de contato ou atuação semântica.
+- Câmeras abertas, médias e closes, cortes automáticos a cada 6 s para beats longos, com pequena aproximação. A cena final privilegia close e luz quente por padrão. Ajuste iluminação e câmera manualmente.
+- Render local em Blender Eevee, qualidade rascunho 360×640, padrão 720×1280 ou Full HD 1080×1920 (9:16). Inicie prévia PNG, projeto .blend editável, cena MP4 ou filme visual MP4 concatenado via FFmpeg. O .blend contém uma cena por beat, câmeras, keyframes, materiais, uma sequência master e manifesto embutido. A saída é silenciosa; narração e legendas continuam disponíveis pela fase 3. A montagem final automatizada é a próxima fase.
+- Fila local de um trabalho de cada vez, com cancelamento, estado persistente, logs e identificação da versão do plano. Artefatos ficam em `~/.novela-ai/visual/<job-id>/` (ou ao lado do banco configurado). A interface só usa a prévia da versão atual. Reiniciar o backend marca jobs interrompidos; arquivos antigos não são apagados automaticamente.
+- Blender no PATH (testado 4.3.2) e FFmpeg para concatenar filme. Renderização em GPU depende de instalação e drivers; Full HD de 2–3 min pode demorar muito. Limite de 40 cenas por .blend/filme e até 180 s de filme. Renders individuais podem ser mais longos, respeitando a duração da timeline.
+- A sincronização visual respeita frames da timeline, inclusive quando ainda estimada. Nenhum serviço de geração de imagem/vídeo externo é chamado.
+- Validação: testes de API, imagem de prévia real, criação/reabertura de .blend e render real de dois trechos curtos concatenados. Não foi renderizado um filme completo de 2–3 min em Full HD nem testado hardware Windows nesta fase.
+
 ## Windows
 Instale Python 3.11+ e Node.js 22+. No PowerShell, na raiz:
 ```powershell
@@ -49,7 +61,7 @@ cd frontend
 npm ci
 npm run tauri -- dev
 ```
-O Tauri abre a mesma interface; o backend precisa ser iniciado separadamente. O instalador Windows completo e o empacotamento do backend estão pendentes. Não é necessário Blender para usar a interface; ele é necessário para criar o arquivo de timing .blend.
+O Tauri abre a mesma interface; o backend precisa ser iniciado separadamente. O instalador Windows completo e o empacotamento do backend estão pendentes. Não é necessário Blender para usar a interface; ele é necessário para gerar o timing .blend e os renders da fase 4.
 
 ## Linux/macOS
 `./scripts/start-dev.sh` ou inicie os serviços manualmente:
@@ -85,4 +97,4 @@ O smoke test MCP executa o handler real com um adaptador D1 de teste sobre SQLit
 O contrato canônico é o modelo Pydantic em backend/novela/models.py. Para regenerar o JSON Schema compartilhado na raiz: `(cd backend && python -c 'from novela.models import Story; import json; print(json.dumps(Story.model_json_schema(),ensure_ascii=False,indent=2))') > mcp/schema/story.json`.
 
 ## Limites e próximas fases
-A API é local e deve permanecer em loopback; não é um servidor de uso público multiusuário. Não exponha a porta 8765. Fila remota guarda roteiros em D1 (retenção/limpeza e multi-worker com lease serão implementados depois). Não há produção de vídeo, edição de assets, publicação automática, nem conexão Cloudflare provisionada automaticamente. As fases 2 e 3 mantêm o contrato narrativo existente. A próxima fase implementará o motor visual Blender e suas bibliotecas de personagens, cenários, câmeras e animações.
+A API é local e deve permanecer em loopback; não é um servidor de uso público multiusuário. Não exponha a porta 8765. Fila remota guarda roteiros em D1 (retenção/limpeza e multi-worker com lease serão implementados depois). O motor visual produz MP4 silencioso; montagem final com narração, legenda e publicação automática continuam pendentes. As fases 2–4 mantêm o contrato narrativo existente. A conexão Cloudflare ainda requer provisionamento.

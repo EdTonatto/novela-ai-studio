@@ -1,0 +1,251 @@
+"""Local, versioned scene direction and isolated Blender render jobs."""
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import threading
+import unicodedata
+import uuid
+from pathlib import Path
+from typing import Literal
+
+from fastapi import APIRouter, HTTPException
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, ConfigDict, Field
+
+from .voice import fingerprint, utc
+
+Location = Literal["street","park","school","hospital","home","mansion","room"]
+Action = Literal["idle","talk","wave","walk","sad","celebrate","hug"]
+Camera = Literal["auto","wide","medium","close"]
+Mood = Literal["day","cool","warm","dramatic"]
+Prop = Literal["coin","gift","teddy","lemonade","dog","books"]
+COLOR_RE = r"^#[0-9A-Fa-f]{6}$"
+VERSION = "visual-1.0"
+
+class Profile(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    body: Literal["child","adult"] = "child"
+    skin: str = Field(default="#CC9675",pattern=COLOR_RE)
+    hair: str = Field(default="#51352B",pattern=COLOR_RE)
+    shirt: str = Field(default="#3578B7",pattern=COLOR_RE)
+    pants: str = Field(default="#34415B",pattern=COLOR_RE)
+    hairstyle: Literal["short","long","curly"] = "short"
+
+class Direction(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    location: Location = "street"
+    action: Action = "idle"
+    camera: Camera = "auto"
+    mood: Mood = "day"
+    cast: list[str] = Field(default_factory=list,max_length=4)
+    props: list[Prop] = Field(default_factory=list,max_length=4)
+
+class VisualSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    characters: dict[str,Profile] = Field(default_factory=dict,max_length=80)
+    scenes: dict[str,Direction] = Field(default_factory=dict,max_length=200)
+
+class Update(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    revision: int = Field(ge=1)
+    version: int = Field(ge=0)
+    settings: VisualSettings
+
+class RenderRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    plan_id: str = Field(pattern=r"^[0-9a-f]{64}$")
+    kind: Literal["preview","blend","scene","movie"] = "preview"
+    scene_id: str | None = Field(default=None,max_length=64)
+    quality: Literal["draft","standard","full"] = "draft"
+
+COLORS={"azul":"#3578B7","verde":"#40976A","vermelh":"#D85252","amarel":"#E4B84A","rosa":"#DB83A3","roxa":"#8E72B8","preta":"#34313C","branca":"#E7E3DC","laranja":"#DF9250"}
+def norm(s):
+    return "".join(c for c in unicodedata.normalize("NFKD",s.casefold()) if not unicodedata.combining(c))
+def includes(text,*words):return any(w in text for w in words)
+def auto_profile(c):
+    seed=int(fingerprint(c["id"])[:8],16)
+    v=norm(c["visual"]);role=norm(c["role"]+" "+c["name"])
+    adult=includes(role,"mae","pai","mother","father","professor","teacher","adult","avo","grand")
+    if includes(v,"crianca","child","menino","menina"):adult=False
+    shirt=list(COLORS.values())[seed%len(COLORS)]
+    for key,color in COLORS.items():
+        if key in v:shirt=color;break
+    return Profile(body="adult" if adult else "child",shirt=shirt,skin=["#D7A17D","#B87953","#8D583E","#F1C4A1"][seed%4],hair="#51352B" if "castanh" in v else "#302923",
+                   hairstyle="long" if includes(v,"longo","long","vestido") else "curly" if includes(v,"cachead","curly") else "short")
+
+def auto_direction(s,lines,characters):
+    loc=norm(s["location"]);text=norm(" ".join(l["text"] for l in lines)+" "+s["visual_direction"])
+    location="room"
+    for k,words in [("hospital",("hospital","clinica")),("school",("escola","school","aula")),("park",("parque","park","jardim")),("mansion",("mansao","mansion")),("home",("casa","home","quarto")),("street",("rua","street","cidade","town"))]:
+        if includes(loc,*words):location=k;break
+    ids=[c["id"] for c in characters];cast=[]
+    for l in lines:
+        if l["character_id"] in ids and l["character_id"] not in cast:cast.append(l["character_id"])
+    for c in characters:
+        if c["id"] not in cast and (norm(c["name"]) in text or (len(norm(c["role"]))>=3 and norm(c["role"]) in text)):
+            cast.append(c["id"])
+    if not cast and ids:cast=[ids[0]]
+    stage=s["stage"];action={"rule":"talk","example":"wave","problem":"sad","attempt":"walk","twist":"talk","ending":"celebrate"}[stage]
+    if includes(text,"abrac","hug") and len(cast)>1:action="hug"
+    elif includes(text,"acen","wave"):action="wave"
+    props=[]
+    for p,words in [("coin",("moeda","coin")),("teddy",("ursinho","teddy")),("lemonade",("limonada","lemonade")),("dog",("cachorro","dog")),("books",("livro","book")),("gift",("presente","gift"))]:
+        if includes(text,*words):props.append(p)
+    mood={"problem":"cool","twist":"dramatic","ending":"warm"}.get(stage,"day")
+    return Direction(location=location,action=action,mood=mood,camera="close" if stage=="ending" else "auto",cast=cast[:4],props=props[:4])
+
+class VisualService:
+    def __init__(self,timeline):
+        self.timeline=timeline;self.store=timeline.store
+        self.root=self.store.path.parent/"visual";self.root.mkdir(parents=True,exist_ok=True)
+        self.lock=threading.Lock();self.active=None;self.proc=None;self.cancel=False;self.worker=None
+        with self.store.connect() as db:
+            db.executescript("""CREATE TABLE IF NOT EXISTS visual_settings(project_id TEXT PRIMARY KEY,version INTEGER NOT NULL,settings TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS visual_jobs(id TEXT PRIMARY KEY,project_id TEXT NOT NULL,plan_id TEXT NOT NULL,kind TEXT NOT NULL,scene_id TEXT,quality TEXT NOT NULL,status TEXT NOT NULL,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,error TEXT);
+            UPDATE visual_jobs SET status='interrupted',error='Backend reiniciado; inicie um novo render.' WHERE status IN ('queued','running');""")
+    def settings(self,id):
+        with self.store.connect() as db:r=db.execute("SELECT * FROM visual_settings WHERE project_id=?",(id,)).fetchone()
+        return (r["version"],VisualSettings.model_validate_json(r["settings"])) if r else (0,VisualSettings())
+    def plan(self,id):
+        t=self.timeline.plan(id);version,settings=self.settings(id)
+        chars=[]
+        for c in t["characters"]:chars.append({**c,"profile":settings.characters.get(c["id"],auto_profile(c)).model_dump()})
+        ids={c["id"] for c in chars}
+        scenes=[]
+        for s in t["scenes"]:
+            lines=[l for l in t["lines"] if l["scene_id"]==s["id"]]
+            d=settings.scenes.get(s["id"],auto_direction(s,lines,chars))
+            d=d.model_copy(update={"cast":[c for c in d.cast if c in ids]})
+            scenes.append({**s,"direction":d.model_dump(),"lines":lines})
+        result={"engine_version":VERSION,"timeline_id":t["plan_id"],"revision":t["revision"],"version":version,"project_id":id,"title":t["title"],"rule":t["rule"],"new_rule":t["new_rule"],"style":t["style"],"fps":t["fps"],"width":1080,"height":1920,"frame_end":t["frame_end"],"duration_ms":t["duration_ms"],"audio_complete":t["audio_complete"],"characters":chars,"scenes":scenes,"warnings":t["warnings"]+t["blockers"]}
+        if t["style"]!="blocky-original-3d":result["warnings"].append("Esta fase usa somente o estilo blocado procedural; outros estilos ainda não estão disponíveis.")
+        result["plan_id"]=fingerprint(result);return result
+    def update(self,id,body):
+        p=self.plan(id)
+        if body.revision!=p["revision"] or body.version!=p["version"]:raise HTTPException(409,"Projeto ou direção alterado. Recarregue.")
+        chars={c["id"] for c in p["characters"]};scenes={s["id"] for s in p["scenes"]}
+        if not set(body.settings.characters)<=chars or not set(body.settings.scenes)<=scenes:raise HTTPException(400,"ID de personagem ou cena inválido.")
+        if any(not set(d.cast)<=chars or len(d.cast)!=len(set(d.cast)) for d in body.settings.scenes.values()):raise HTTPException(400,"Elenco inválido.")
+        with self.store.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            r=db.execute("SELECT version FROM visual_settings WHERE project_id=?",(id,)).fetchone()
+            if (r["version"] if r else 0)!=body.version:raise HTTPException(409,"Direção alterada.")
+            db.execute("INSERT INTO visual_settings VALUES(?,?,?) ON CONFLICT(project_id) DO UPDATE SET version=excluded.version,settings=excluded.settings",(id,body.version+1,body.settings.model_dump_json()))
+        return self.plan(id)
+    def jobdir(self,jid):return self.root/str(uuid.UUID(jid))
+    def get(self,id,jid):
+        with self.store.connect() as db:r=db.execute("SELECT * FROM visual_jobs WHERE project_id=? AND id=?",(id,jid)).fetchone()
+        if not r:raise HTTPException(404,"Render não encontrado.")
+        return self.job_view(dict(r))
+    def job_view(self,r):
+        r["progress"]=100 if r["status"]=="ready" else None
+        if r["status"]=="running" and r["kind"] in ("scene","movie"):
+            root=self.jobdir(r["id"]);log=root/"render.log"
+            try:
+                plan=json.loads((root/"plan.json").read_text(encoding="utf8"))
+                selected=next((s for s in plan["scenes"] if s["id"]==r["scene_id"]),None) if r["kind"]=="scene" else None
+                a,b=(selected["frame_start"],selected["frame_end"]) if selected else (1,plan["frame_end"])
+                with log.open("rb") as f:
+                    f.seek(max(0,log.stat().st_size-32768));tail=f.read().decode(errors="replace")
+                frames=re.findall(r"Append frame (\d+)",tail)
+                if frames:r["progress"]=min(99,max(0,round((int(frames[-1])-a+1)*100/max(1,b-a+1))))
+            except (OSError,ValueError,KeyError):pass
+        return r
+    def list(self,id):
+        self.timeline.voice.project(id)
+        with self.store.connect() as db:return [self.job_view(dict(r)) for r in db.execute("SELECT * FROM visual_jobs WHERE project_id=? ORDER BY created_at DESC LIMIT 50",(id,))]
+    def set_status(self,jid,status,error=None):
+        with self.store.connect() as db:db.execute("UPDATE visual_jobs SET status=?,updated_at=?,error=? WHERE id=?",(status,utc(),error,jid))
+    def start(self,id,body):
+        p=self.plan(id)
+        if p["plan_id"]!=body.plan_id:raise HTTPException(409,"Direção ou timeline mudou.")
+        if not p["scenes"]:raise HTTPException(400,"Adicione cenas.")
+        if body.kind in ("movie","blend") and len(p["scenes"])>40:raise HTTPException(400,"Até 40 cenas por projeto visual nesta versão.")
+        if body.kind in ("preview","scene") and body.scene_id not in {s["id"] for s in p["scenes"]}:raise HTTPException(400,"Selecione uma cena válida.")
+        if body.kind=="movie" and p["duration_ms"]>180000:raise HTTPException(400,"Render de filme limitado a três minutos; revise a timeline.")
+        if not shutil.which("blender"):raise HTTPException(503,"Blender não encontrado no PATH.")
+        if body.kind=="movie" and not shutil.which("ffmpeg"):raise HTTPException(503,"FFmpeg necessário para juntar cenas.")
+        with self.lock:
+            if self.active:raise HTTPException(409,"Já existe um render local em execução.")
+            jid=str(uuid.uuid4());root=self.jobdir(jid);root.mkdir();(root/"plan.json").write_text(json.dumps(p,ensure_ascii=False),encoding="utf8")
+            with self.store.connect() as db:db.execute("INSERT INTO visual_jobs VALUES(?,?,?,?,?,?,?,?,?,NULL)",(jid,id,p["plan_id"],body.kind,body.scene_id,body.quality,"queued",utc(),utc()))
+            self.active=jid;self.cancel=False
+            self.worker=threading.Thread(target=self.run,args=(jid,body),daemon=True);self.worker.start()
+        return self.get(id,jid)
+    def run(self,jid,body):
+        root=self.jobdir(jid);self.set_status(jid,"running")
+        try:
+            cmd=[shutil.which("blender"),"-b","--factory-startup","-t",str(max(1,min(4,os.cpu_count() or 2))),"--python-exit-code","1","--python",str(Path(__file__).with_name("visual_blender.py")),"--",str(root/"plan.json"),str(root),body.kind,body.scene_id or "-",body.quality]
+            with (root/"render.log").open("wb") as log:
+                with self.lock:
+                    if self.cancel:raise RuntimeError("cancelled")
+                    self.proc=subprocess.Popen(cmd,stdout=log,stderr=subprocess.STDOUT,cwd=root)
+                code=self.proc.wait()
+                if self.cancel:raise RuntimeError("cancelled")
+                if code:raise RuntimeError("Blender terminou com erro; consulte o log.")
+                if body.kind=="movie":
+                    concat=root/"concat.txt"
+                    if not concat.exists():raise RuntimeError("Blender não produziu a lista de cenas.")
+                    with self.lock:
+                        if self.cancel:raise RuntimeError("cancelled")
+                        self.proc=subprocess.Popen([shutil.which("ffmpeg"),"-v","error","-nostdin","-y","-f","concat","-safe","1","-i","concat.txt","-c","copy","-movflags","+faststart","movie.mp4"],cwd=root,stdout=log,stderr=subprocess.STDOUT)
+                    if self.proc.wait():raise RuntimeError("Falha na concatenação FFmpeg.")
+            expected={"preview":"preview.png","blend":"visual.blend","scene":"scene.mp4","movie":"movie.mp4"}[body.kind]
+            if not (root/expected).is_file() or not (root/expected).stat().st_size:raise RuntimeError("Arquivo de saída não encontrado.")
+            self.set_status(jid,"cancelled" if self.cancel else "ready")
+        except Exception as e:
+            self.set_status(jid,"cancelled" if self.cancel else "failed",None if self.cancel else str(e)[:300])
+        finally:
+            with self.lock:self.active=None;self.proc=None;self.cancel=False
+    def stop(self,id,jid):
+        r=self.get(id,jid)
+        with self.lock:
+            if self.active==jid:
+                self.cancel=True
+                if self.proc and self.proc.poll() is None:
+                    process=self.proc;process.terminate()
+                    def wait_kill():
+                        try:process.wait(timeout=5)
+                        except subprocess.TimeoutExpired:process.kill()
+                    threading.Thread(target=wait_kill,daemon=True).start()
+            elif r["status"] not in ("queued","running"):return r
+        return self.get(id,jid)
+    def shutdown(self):
+        with self.lock:
+            worker=self.worker
+            if self.active:
+                self.cancel=True
+                if self.proc and self.proc.poll() is None:self.proc.terminate()
+        if worker and worker.is_alive():worker.join(timeout=5)
+        with self.lock:
+            if self.proc and self.proc.poll() is None:self.proc.kill()
+        if worker and worker.is_alive():worker.join(timeout=5)
+    def artifact(self,id,jid,kind):
+        r=self.get(id,jid)
+        file={"preview":"preview.png","blend":"visual.blend","scene":"scene.mp4","movie":"movie.mp4","log":"render.log","plan":"plan.json"}[kind]
+        if kind not in ("log","plan") and (r["status"]!="ready" or r["kind"]!=kind):raise HTTPException(409,"Arquivo ainda não disponível.")
+        p=self.jobdir(jid)/file
+        if not p.is_file():raise HTTPException(404,"Arquivo não encontrado.")
+        return FileResponse(p,filename="visual.blend" if kind=="blend" else None,media_type={"preview":"image/png","blend":"application/octet-stream","scene":"video/mp4","movie":"video/mp4","log":"text/plain","plan":"application/json"}[kind])
+
+def visual_router(service):
+    r=APIRouter(prefix="/api/projects/{id}/visual")
+    @r.get("")
+    def get(id:str):return service.plan(id)
+    @r.put("/settings")
+    def update(id:str,body:Update):return service.update(id,body)
+    @r.get("/jobs")
+    def jobs(id:str):return service.list(id)
+    @r.post("/jobs",status_code=202)
+    def start(id:str,body:RenderRequest):return service.start(id,body)
+    @r.get("/jobs/{job_id}")
+    def job(id:str,job_id:uuid.UUID):return service.get(id,str(job_id))
+    @r.post("/jobs/{job_id}/cancel")
+    def cancel(id:str,job_id:uuid.UUID):return service.stop(id,str(job_id))
+    @r.get("/jobs/{job_id}/artifact/{kind}")
+    def artifact(id:str,job_id:uuid.UUID,kind:Literal["preview","blend","scene","movie","log","plan"]):return service.artifact(id,str(job_id),kind)
+    return r
