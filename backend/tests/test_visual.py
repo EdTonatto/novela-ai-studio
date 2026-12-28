@@ -24,7 +24,7 @@ class VisualTests(unittest.TestCase):
         self.assertEqual(p["characters"][0]["profile"]["body"],"child")
         self.assertEqual(p["characters"][0]["profile"]["shirt"],"#3578B7")
         self.assertEqual(p["characters"][1]["profile"]["body"],"adult")
-        end=p["scenes"][-1]["direction"];self.assertEqual(end["mood"],"warm");self.assertEqual(end["camera"],"close");self.assertIn("mae",end["cast"])
+        end=p["scenes"][-1]["direction"];self.assertEqual(end["mood"],"warm");self.assertEqual(end["camera"],"auto");self.assertEqual(p["scenes"][-1]["shots"][-1]["mode"],"close");self.assertIn("mae",end["cast"])
         self.assertEqual(p["frame_end"],self.app.state.timeline.plan(self.p["id"])["frame_end"])
     def test_updates_stale_and_restart(self):
         p=self.plan();profile={**p["characters"][0]["profile"],"shirt":"#112233"}
@@ -36,6 +36,17 @@ class VisualTests(unittest.TestCase):
         self.assertEqual(self.save(p,{}).status_code,409)
         self.assertEqual(self.client.post(self.path+"/jobs",json={"plan_id":p["plan_id"],"scene_id":"s01"}).status_code,409)
         with TestClient(make_app(Path(self.tmp.name)/"test.sqlite"),headers=H) as c:self.assertEqual(c.get(self.path).json()["plan_id"],q["plan_id"])
+    def test_cinematic_settings_and_legacy_render_invalidation(self):
+        p=self.plan();self.assertEqual(p["engine_version"],"visual-2.0")
+        self.assertEqual(p["scenes"][0]["rule_effect"],"coins")
+        self.assertEqual(p["scenes"][-1]["rule_effect"],"none")
+        d={**p["scenes"][0]["direction"],"camera":"detail","motion":"static","focus":"lucas","expression":"worried","rule_effect":"clock","lip_sync":False}
+        r=self.save(p,{"scenes":{"s01":d}});self.assertEqual(r.status_code,200,r.text)
+        scene=r.json()["scenes"][0]
+        self.assertEqual(scene["rule_effect"],"clock");self.assertEqual(scene["shots"][0]["motion"],"static")
+        self.assertEqual(scene["performance"]["lucas"]["expressions"][0]["emotion"],"worried")
+        self.assertEqual(scene["performance"]["lucas"]["visemes"],[])
+        self.assertNotEqual(p["plan_id"],r.json()["plan_id"])
     def test_validation(self):
         p=self.plan();profile={**p["characters"][0]["profile"],"skin":"no"}
         self.assertEqual(self.save(p,{"characters":{"lucas":profile}}).status_code,422)

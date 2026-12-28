@@ -55,6 +55,8 @@ def empty(name,loc,parent=None):
 
 def curve_mouth(parent,points,color="#482B32"):
     c=bpy.data.curves.new("Expression","CURVE");c.dimensions="3D";c.bevel_depth=.024;c.bevel_resolution=3
+    if len(points)==3:
+        a,b,d=map(Vector,points);points=[tuple((1-t)**2*a+2*(1-t)*t*b+t*t*d) for t in (i/12 for i in range(13))]
     s=c.splines.new("POLY");s.points.add(len(points)-1)
     for p,co in zip(s.points,points):p.co=(*co,1)
     o=bpy.data.objects.new("Smile",c);bpy.context.collection.objects.link(o);o.parent=parent;c.materials.append(material(color));return o
@@ -76,65 +78,138 @@ def character(c,x,y,action,stage):
     elif p["hairstyle"]=="curly":
         for i in range(5):sphere("Curl",(-.34+i*.17,-.13,.78),(.18,.27,.17),hair,head)
     else:
-        for i in range(3):box("Fringe",(-.27+i*.24,-.31,.62-i*.035),(.27,.19,.25),hair,.07,head)
+        for i in range(3):box("Fringe",(-.27+i*.24,-.31,.71-i*.02),(.27,.19,.16),hair,.07,head)
+    eyes=[];brows=[];tears=[]
     for side in (-1,1):
         sphere("Ear",(side*.44,0,.36),(.105,.105,.135),skin,head)
-        sphere("Eye",(side*.18,-.354,.41),(.077,.033,.106),"#332D37",head)
-        sphere("Eye glint",(side*.18-.018,-.382,.445),(.022,.012,.028),"#FFFFFF",head)
-        brow=box("Brow",(side*.18,-.36,.56),(.16,.045,.032),hair,.016,head)
-        if stage=="problem":brow.rotation_euler.y=side*.20
+        eye=empty("Eye pivot",(side*.18,-.354,.41),head);eyes.append(eye)
+        sphere("Eye",(0,0,0),(.077,.033,.106),"#332D37",eye)
+        sphere("Eye glint",(-.018,-.028,.035),(.022,.012,.028),"#FFFFFF",eye)
+        brow=box("Brow",(side*.18,-.36,.56),(.16,.045,.032),hair,.016,head);brows.append(brow)
         sphere("Cheek",(side*.29,-.337,.28),(.063,.019,.035),"#D58C85",head)
+        tear=sphere("Tear",(side*.18,-.39,.26),(.028,.012,.062),"#97D9EE",head);tears.append(tear);tear.scale=(0,0,0)
     sphere("Nose",(0,-.379,.32),(.045,.05,.046),skin,head)
-    smile=stage not in ("problem","attempt")
-    curve_mouth(head,[(-.115,-.368,.22),(0,-.388,.17 if smile else .24),(.115,-.368,.22)])
-    mouth=sphere("Speech mouth",(0,-.39,.202),(.095,.016,.047),"#482B32",head);mouth.scale.z=.004
-    arms=[];legs=[]
+    expression_root=empty("Expression pivot",(0,-.37,.22),head)
+    smile=curve_mouth(expression_root,[(-.115,0,0),(0,-.018,-.05),(.115,0,0)])
+    frown=curve_mouth(expression_root,[(-.115,0,-.035),(0,-.018,.02),(.115,0,-.035)])
+    flat=curve_mouth(expression_root,[(-.09,0,0),(.09,0,0)])
+    mouth=sphere("Speech viseme",(0,-.392,.202),(.095,.018,.004),"#482B32",head)
+    arms=[];elbows=[];hands=[];legs=[];knees=[]
     for side in (-1,1):
         a=empty("Shoulder",(side*.54,0,.58),torso)
-        box("Sleeve",(0,0,-.15),(.31,.35,.32),shirt,.075,a)
-        box("Forearm",(0,0,-.43),(.25,.28,.38),skin,.055,a)
-        sphere("Hand",(0,0,-.65),(.145,.15,.16),skin,a);arms.append(a)
+        box("Sleeve",(0,0,-.16),(.31,.35,.34),shirt,.075,a)
+        e=empty("Elbow",(0,0,-.33),a)
+        box("Forearm",(0,0,-.15),(.25,.28,.32),skin,.055,e)
+        hand=empty("Hand socket",(0,0,-.34),e)
+        sphere("Hand",(0,0,0),(.145,.15,.16),skin,hand)
+        arms.append(a);elbows.append(e);hands.append(hand)
         leg=empty("Hip",(side*.22,0,1.03),root)
-        box("Trouser leg",(0,0,-.36),(.36,.41,.72),pants,.06,leg)
-        box("Sneaker",(0,-.09,-.85),(.41,.56,.28),"#F4EEE4",.07,leg);legs.append(leg)
-    return {"root":root,"torso":torso,"head":head,"arms":arms,"legs":legs,"mouth":mouth,"base":(x,y,0),"action":action}
+        box("Upper leg",(0,0,-.21),(.36,.41,.43),pants,.06,leg)
+        knee=empty("Knee",(0,0,-.42),leg)
+        box("Lower leg",(0,0,-.19),(.35,.39,.39),pants,.06,knee)
+        box("Sneaker",(0,-.09,-.43),(.41,.56,.28),"#F4EEE4",.07,knee)
+        legs.append(leg);knees.append(knee)
+    return {"root":root,"torso":torso,"head":head,"arms":arms,"elbows":elbows,"hands":hands,"legs":legs,"knees":knees,"mouth":mouth,"eyes":eyes,"brows":brows,"tears":tears,"faces":{"smile":smile,"frown":frown,"flat":flat},"base":(x,y,0),"action":action,"scale":sc}
 
-def pose(r,frame,phase,action):
-    root,head,torso=r["root"],r["head"],r["torso"];arms=r["arms"];legs=r["legs"]
-    x,y,z=r["base"];s=math.sin(phase)
-    root.location=(x+(.12*s if action=="walk" else 0),y,.035*(1-math.cos(phase)))
-    torso.rotation_euler=(.025*s,0,.035*s);head.rotation_euler=(.02*s,.035*s,.045*s)
-    for idx,a in enumerate(arms):
-        side=-1 if idx==0 else 1;a.rotation_euler=(.09*s*side,side*.12,.025*s)
-    for idx,l in enumerate(legs):l.rotation_euler=(.02*s*(-1 if idx==0 else 1),0,0)
-    if action=="walk":
-        for idx,l in enumerate(legs):l.rotation_euler.x=.42*s*(-1 if idx==0 else 1)
-        for idx,a in enumerate(arms):a.rotation_euler.x=-.36*s*(-1 if idx==0 else 1)
+def smooth(t):
+    t=max(0,min(1,t));return t*t*(3-2*t)
+
+def pose(r,frame,t,phase,action,energy,idx,count):
+    root,head,torso=r["root"],r["head"],r["torso"];arms=r["arms"];legs=r["legs"];elbows=r["elbows"];knees=r["knees"]
+    x,y,z=r["base"];s=math.sin(phase);c=math.cos(phase);weight=smooth(min(t*5,(1-t)*5))
+    root.location=(x,y,.014*(1-c));root.rotation_euler=(0,0,0)
+    torso.rotation_euler=(.022*s,0,.035*s);head.rotation_euler=(.02*s,.035*s,.045*s)
+    for i,a in enumerate(arms):
+        side=-1 if i==0 else 1;a.rotation_euler=(.08*s*side,side*.10,.015*s);elbows[i].rotation_euler=(-.12,0,0)
+    for i,l in enumerate(legs):l.rotation_euler=(.015*s*(-1 if i==0 else 1),0,0);knees[i].rotation_euler=(.04,0,0)
+    if action in ("walk","run"):
+        stride=.57 if action=="run" else .34
+        root.location=(x+.24*math.sin(t*PI*2),y+.42*math.cos(t*PI)*weight,.035*(1-math.cos(phase*2))*energy)
+        torso.rotation_euler.x=.15 if action=="run" else .065
+        for i,l in enumerate(legs):
+            k=(-1 if i==0 else 1);l.rotation_euler.x=stride*s*k*energy;knees[i].rotation_euler.x=max(.025,-s*k)*(.62 if action=="run" else .34)
+            arms[i].rotation_euler.x=-stride*s*k;elbows[i].rotation_euler.x=-.85 if action=="run" else -.30
     elif action=="wave":
-        arms[1].rotation_euler=(.25,.0,-2.25+.35*s)
+        arms[1].rotation_euler=(.15,.0,-2.05+.20*s);elbows[1].rotation_euler=(-.48+.26*s,0,0)
     elif action=="talk":
-        arms[0].rotation_euler=(-.55+.25*s,.1,.2);head.rotation_euler.z=.12*s
-    elif action=="sad":
-        head.rotation_euler.x=.24;torso.rotation_euler.x=.10;arms[0].rotation_euler.x=-.16
-    elif action=="celebrate":
-        arms[0].rotation_euler.z=2.2+.14*s;arms[1].rotation_euler.z=-2.2-.14*s;root.location.z=.10*(1-math.cos(phase))
-    elif action=="hug":
-        arms[0].rotation_euler=(-1.3,.15,.26);arms[1].rotation_euler=(-1.3,-.15,-.26)
-        head.rotation_euler.y=.09*s
-    for o in (root,head,torso,*arms,*legs):
-        o.keyframe_insert(data_path="location" if o==root else "rotation_euler",frame=frame)
+        arms[0].rotation_euler=(-.45+.25*s,.08,.12);elbows[0].rotation_euler.x=-.48+.25*c;head.rotation_euler.z=.10*s
+    elif action in ("sad","cry"):
+        head.rotation_euler.x=.22+.055*s;torso.rotation_euler.x=.12
+        if action=="cry":
+            arms[0].rotation_euler=(-1.50,.0,.14);elbows[0].rotation_euler.x=-.85;head.rotation_euler.z=.04*s
+    elif action in ("celebrate","play"):
+        arms[0].rotation_euler.z=(1.9+.25*s if action=="celebrate" else 1.0+.35*s);arms[1].rotation_euler.z=(-1.9-.25*s if action=="celebrate" else -1.0+.35*c)
+        root.location.z=.10*(1-c)*weight;head.rotation_euler.y=.11*s
+    elif action=="hug" and count>=2 and idx<2:
+        # Turn the first two toward each other, approach, embrace, stay in contact.
+        side=1 if idx==0 else -1;approach=smooth(t*3)*(1-.85*smooth((t-.72)/.28))
+        root.location.x=x+side*.20*approach;root.rotation_euler.z=side*(.15+1.11*approach)
+        for i,a in enumerate(arms):a.rotation_euler=(-1.22*approach,0,(-1 if i==0 else 1)*.35*approach);elbows[i].rotation_euler.x=-.48*approach
+        head.rotation_euler.y=-side*.08;torso.rotation_euler.x=.06*approach
+    elif action in ("give","pick_up"):
+        active=idx==0 or (action=="give" and idx==1)
+        if active:
+            reach=smooth(t*4)
+            if action=="pick_up":torso.rotation_euler.x=.28*math.sin(PI*min(1,t*2));knees[0].rotation_euler.x=.2;head.rotation_euler.x=.16
+            arms[1].rotation_euler.x=-.95*reach;elbows[1].rotation_euler.x=-.55*reach
+            if action=="give" and count>1:root.rotation_euler.z=(1 if idx==0 else -1)*.65
+    elif action=="react":
+        head.rotation_euler.x=-.13*weight;arms[0].rotation_euler=(-.7*weight,0,.15);arms[1].rotation_euler=(-.7*weight,0,-.15);elbows[0].rotation_euler.x=-.55*weight;elbows[1].rotation_euler.x=-.55*weight
+    root.keyframe_insert(data_path="location",frame=frame);root.keyframe_insert(data_path="rotation_euler",frame=frame)
+    for o in (head,torso,*arms,*elbows,*legs,*knees):o.keyframe_insert(data_path="rotation_euler",frame=frame)
 
-def animate(r,s,fps,lines,cid):
-    start,end=s["frame_start"],s["frame_end"];step=max(1,round(fps/4))
-    for frame in sorted(set([*range(start,end+1,step),end])):
-        pose(r,frame,(frame-start)/fps*PI*(2 if r["action"]=="walk" else 1.2),r["action"])
-    mouth=r["mouth"];mouth.scale.z=.004;mouth.keyframe_insert(data_path="scale",frame=start)
-    for l in lines:
-        if l["character_id"]!=cid or l["kind"]!="dialogue":continue
-        a=max(start,min(end,round(l["start_ms"]*fps/1000)+1));b=max(a,min(end,round(l["end_ms"]*fps/1000)))
-        for f in range(a,b+1,max(1,round(fps/8))):
-            mouth.scale.z=.045 if ((f-a)//max(1,round(fps/8)))%2==0 else .007;mouth.keyframe_insert(data_path="scale",frame=f)
-        mouth.scale.z=.004;mouth.keyframe_insert(data_path="scale",frame=b)
+VISEMES={"rest":(0,0,0),"closed":(.10,.018,.003),"bite":(.095,.019,.018),"round":(.047,.022,.055),"wide":(.125,.019,.029),"open":(.079,.022,.073),"small":(.075,.019,.027)}
+def facial(r,emotion,frame):
+    face="smile" if emotion in ("happy","tender") else "frown" if emotion in ("sad","worried","angry") else "flat"
+    for name,obj in r["faces"].items():
+        obj.scale=(1,1,1) if name==face else (0,0,0);obj.keyframe_insert(data_path="scale",frame=frame)
+    for i,(eye,brow,tear) in enumerate(zip(r["eyes"],r["brows"],r["tears"])):
+        side=-1 if i==0 else 1
+        brow.location.z=.59 if emotion in ("surprised","worried") else .535 if emotion in ("angry","determined") else .56
+        brow.rotation_euler.y=side*(.28 if emotion in ("sad","worried") else -.30 if emotion in ("angry","determined") else .02)
+        brow.keyframe_insert(data_path="rotation_euler",frame=frame);brow.keyframe_insert(data_path="location",frame=frame)
+        eye.scale=(1,1,1.17 if emotion=="surprised" else .78 if emotion in ("sad","angry","determined") else 1)
+        eye.keyframe_insert(data_path="scale",frame=frame)
+        tear.scale=(.028,.012,.062) if r["action"]=="cry" and emotion in ("sad","worried") else (0,0,0)
+        tear.keyframe_insert(data_path="scale",frame=frame)
+
+def animate(r,s,fps,cid,idx,count):
+    start,end=s["frame_start"],s["frame_end"];step=max(1,round(fps/8))
+    perf=s.get("performance",{}).get(cid,{})
+    energy=perf.get("energy",1);action=r["action"];freq=2.4 if action=="run" else 1.65 if action=="walk" else .9
+    dialogue=[l for l in s.get("lines",[]) if l["kind"]=="dialogue"]
+    for f in sorted(set([*range(start,end+1,step),end])):
+        speaker=next((l["character_id"] for l in dialogue if l["start_ms"]<=round((f-1)*1000/fps)<l["end_ms"]),None)
+        current="idle" if action=="talk" and dialogue and speaker!=cid else action
+        pose(r,f,(f-start)/max(1,end-start),(f-start)/fps*2*PI*freq,current,energy,idx,count)
+        if current=="idle" and speaker and speaker!=cid:
+            target=s["direction"]["cast"].index(speaker) if speaker in s["direction"]["cast"] else idx
+            r["head"].rotation_euler.z=.28*(1 if target>idx else -1 if target<idx else 0)
+            r["head"].keyframe_insert(data_path="rotation_euler",frame=f)
+    expressions=perf.get("expressions") or [{"frame":start,"emotion":"neutral"}]
+    for e in expressions:facial(r,e["emotion"],e["frame"])
+    # Blinks restore current emotion's eye scale; never move a speaking mouth for narration.
+    for f in range(start+fps+idx*4,end-3,max(1,round(fps*3.4))):
+        e=next((e["emotion"] for e in reversed(expressions) if e["frame"]<=f),"neutral")
+        z=1.17 if e=="surprised" else .78 if e in ("sad","angry","determined") else 1
+        for eye in r["eyes"]:
+            for fr,sc in ((f-1,z),(f+1,.05),(f+3,z)):
+                eye.scale=(1,1,sc);eye.keyframe_insert(data_path="scale",frame=fr)
+    mouth=r["mouth"];events={start:"rest",end:"rest"}
+    for event in perf.get("visemes",[]):events[event["frame"]]=event["shape"]
+    for f,shape in sorted(events.items()):
+        mouth.scale=VISEMES.get(shape,VISEMES["rest"]);mouth.keyframe_insert(data_path="scale",frame=f)
+    # Suppress the static expression mouth while a dialogue viseme is visible.
+    for l in s.get("lines",[]):
+        if l["character_id"]!=cid or l["kind"]!="dialogue" or not perf.get("visemes"):continue
+        a=max(start,min(end,round(l["start_ms"]*fps/1000)+1));b=max(a,min(end,round(l["end_ms"]*fps/1000)+1))
+        e=next((e["emotion"] for e in reversed(expressions) if e["frame"]<=a),"neutral")
+        face="smile" if e in ("happy","tender") else "frown" if e in ("sad","worried","angry") else "flat"
+        for name,obj in r["faces"].items():
+            if a>start:obj.scale=(1,1,1) if name==face else (0,0,0);obj.keyframe_insert(data_path="scale",frame=a-1)
+            obj.scale=(0,0,0);obj.keyframe_insert(data_path="scale",frame=a)
+            obj.keyframe_insert(data_path="scale",frame=max(a,b-1))
+            obj.scale=(1,1,1) if name==face else (0,0,0);obj.keyframe_insert(data_path="scale",frame=b)
 
 def tree(x,y):
     cyl("Tree trunk",(x,y,.8),.18,1.6,"#8B6547")
@@ -208,7 +283,7 @@ def prop(p,x,y):
 def aim(o,target):o.rotation_euler=(Vector(target)-o.location).to_track_quat("-Z","Y").to_euler()
 def area(name,loc,target,power,color,size):
     data=bpy.data.lights.new(name,"AREA");data.energy=power;data.color=rgb(color);data.shape="DISK";data.size=size
-    o=bpy.data.objects.new(name,data);bpy.context.collection.objects.link(o);o.location=loc;aim(o,target)
+    o=bpy.data.objects.new(name,data);bpy.context.collection.objects.link(o);o.location=loc;aim(o,target);return o
 
 def lighting(scene,mood):
     scene.world=bpy.data.worlds.new("Soft world");scene.world.use_nodes=True
@@ -216,16 +291,87 @@ def lighting(scene,mood):
     palette={"day":("#FFF0DA","#D5E8FF",1050),"cool":("#D3E8FF","#B0C6EE",850),"warm":("#FFD0A0","#FFEFC9",1300),"dramatic":("#F6D4A8","#91ABEC",950)}
     key,fill,power=palette[mood];area("Key",(-3,-4,6),(0,0,1.5),power,key,5);area("Fill",(4,-2,4),(0,0,1.3),650,fill,5);area("Rim",(1,3,5),(0,0,1.6),1000,key,3)
 
-def camera(scene,name,mode,targetx,frame,end,count,side):
+def camera(scene,name,shot,rigs,props,count):
+    mode=shot["mode"];f0,f1=shot["start_frame"],shot["end_frame"]
     d=bpy.data.cameras.new(name);o=bpy.data.objects.new(name,d);bpy.context.collection.objects.link(o)
-    distance={"wide":8.8,"medium":6.9,"close":4.35}[mode]
-    if count>2 and mode!="close":distance+=1.2
-    tx=targetx if mode=="close" else 0;z=2.08 if mode=="close" else 1.45
-    d.lens=43;d.sensor_fit="VERTICAL";d.sensor_height=32
-    for f,delta in ((frame,0),(end,-.28)):
-        o.location=(tx+side*.65,-distance+(-delta),z+.35);aim(o,(tx,0,z));o.keyframe_insert(data_path="location",frame=f);o.keyframe_insert(data_path="rotation_euler",frame=f)
-    m=scene.timeline_markers.new(name,frame=frame);m.camera=o
+    r=rigs.get(shot.get("focus"));x=r["base"][0] if r else 0;sc=r["scale"] if r else 1
+    distance={"wide":8.6,"medium":6.8,"close":3.1,"detail":2.7}[mode]
+    if count>2 and mode=="wide":distance=max(distance,9+count*1.5)
+    tx=x if mode=="close" else 0;z=2.15*sc if mode=="close" else 1.50
+    if mode=="detail" and props:
+        tx,_,z=props[0].location;z=max(.45,z+.45)
+    d.lens=46;d.sensor_fit="VERTICAL";d.sensor_height=32
+    if mode=="close":d.dof.use_dof=True;d.dof.focus_distance=distance;d.dof.aperture_fstop=5.6
+    side=shot["angle"];motion=shot["motion"]
+    for f,t in ((f0,0),(f1,1)):
+        scene.frame_set(f)
+        current_x,current_y,current_z=tx,0,z
+        if mode=="close" and r:
+            head=r["head"].matrix_world @ Vector((0,0,.35));current_x,current_y,current_z=head
+        if mode=="detail" and props:
+            pos=props[0].matrix_world.translation;current_x,current_y,current_z=pos.x,pos.y,max(.35,pos.z+.45)
+        side_offset=side*(.34 if mode=="close" else .65);dy=0;dx=0
+        if motion=="push":dy=.28*t
+        elif motion=="pull":dy=-.40*t
+        elif motion=="track":dx=side*.45*t
+        elif motion=="orbit":dx=side*.65*(2*t-1)
+        o.location=(current_x+side_offset+dx,current_y-distance+dy,current_z+.16);aim(o,(current_x,current_y,current_z));o.keyframe_insert(data_path="location",frame=f);o.keyframe_insert(data_path="rotation_euler",frame=f)
+        if d.dof.use_dof:d.dof.focus_distance=distance-dy;d.keyframe_insert(data_path="dof.focus_distance",frame=f)
+    marker=scene.timeline_markers.new(name,frame=f0);marker.camera=o
+    if shot.get("final_light") and r:
+        light=area("Final face light",(x-.6,-3,3.5),(x,0,z),500,"#FFD8AC",3)
+        if f0>scene.frame_start:
+            light.data.energy=0;light.data.keyframe_insert(data_path="energy",frame=scene.frame_start);light.data.keyframe_insert(data_path="energy",frame=f0-1)
+            light.data.energy=500;light.data.keyframe_insert(data_path="energy",frame=f0)
     return o
+
+def group_prop(name,x,y):
+    before=set(bpy.context.collection.objects)
+    prop(name,x,y)
+    new=[o for o in bpy.context.collection.objects if o not in before]
+    root=empty("PROP_"+name,(x,y,0))
+    for o in new:o.parent=root;o.location.x-=x;o.location.y-=y
+    return root
+
+def transfer_prop(root,rigs,action,start,end):
+    if action not in ("give","pick_up") or not rigs:return
+    # Copy the hand's world position with animated influence. Only compact movable props use it.
+    actors=list(rigs.values());duration=end-start
+    if duration<3:return
+    hand=actors[0]["hands"][1]
+    c=root.constraints.new("COPY_LOCATION");c.target=hand;c.influence=0
+    a=start+round(duration*.22);b=start+round(duration*.40)
+    for f,v in ((start,0),(a,0),(b,1),(end,1)):c.influence=v;c.keyframe_insert(data_path="influence",frame=f)
+    if action=="give" and len(actors)>1:
+        c2=root.constraints.new("COPY_LOCATION");c2.target=actors[1]["hands"][1]
+        for f,v in ((start,0),(start+round(duration*.55),0),(start+round(duration*.72),1),(end,1)):c2.influence=v;c2.keyframe_insert(data_path="influence",frame=f)
+
+def rule_effect(scene,kind,stage,fps,rigs):
+    if kind=="none":return
+    a,b=scene.frame_start,scene.frame_end;t=min(b,a+max(1,round(1.7*fps)));r=next(iter(rigs.values()),None);x=r["base"][0] if r else 0
+    anchor=empty("Rule effect "+kind,(x+.48,-.6,1.28))
+    if kind=="coins":
+        for i in range(3):
+            c=cyl("Animated rule coin",(-.3+i*.18,0,i*.11),.10,.055,"#E7B947",anchor,(PI/2,0,0))
+            for fr,v in ((a,0),(min(t,a+max(1,fps//5)),1),(t,0)):
+                c.scale=(v,v,v);c.rotation_euler.z=(fr-a)/max(1,fps)*PI;c.keyframe_insert(data_path="scale",frame=fr);c.keyframe_insert(data_path="rotation_euler",frame=fr)
+    elif kind=="clock":
+        cyl("Rule clock",(0,0,0),.22,.06,"#E8E0D1",anchor,(PI/2,0,0))
+        h=empty("Clock hand pivot",(0,-.045,0),anchor)
+        box("Clock hand",(0,0,.075),(.035,.025,.15),"#414956",.01,h)
+        for fr,rot in ((a,0),(t,-2*PI)):h.rotation_euler.y=rot;h.keyframe_insert(data_path="rotation_euler",frame=fr)
+    elif kind=="glow":
+        for i in range(5):
+            ang=i*2*PI/5
+            sphere("Rule glimmer",(.19*math.cos(ang),0,.19*math.sin(ang)),(.047,.025,.047),"#FFE68F",anchor)
+    elif kind=="barrier":
+        for i in range(4):box("Rule barrier segment",(i*.075-.11,0,0),(.04,.045,.42),"#88C5E8",.012,anchor)
+    if kind!="coins":
+        for fr,v in ((a,0),(min(t,a+max(1,fps//5)),1),(t,0)):
+            anchor.scale=(v,v,v);anchor.keyframe_insert(data_path="scale",frame=fr)
+    for fr,dz in ((a,0),(t,.45 if stage in ("twist","ending") else .15)):
+        anchor.location.z=1.28+dz;anchor.keyframe_insert(data_path="location",frame=fr)
+
 
 def configure(scene,plan,quality):
     scene.render.engine="BLENDER_EEVEE_NEXT";scene.render.resolution_x,scene.render.resolution_y={"draft":(360,640),"standard":(720,1280),"full":(1080,1920)}[quality]
@@ -240,23 +386,19 @@ def build_scene(plan,s,quality):
     scene.frame_start=s["frame_start"];scene.frame_end=s["frame_end"];scene["novela_scene_id"]=s["id"]
     scene["visual_direction"]=s["visual_direction"];d=s["direction"];environment(d["location"]);lighting(scene,d["mood"])
     chars={c["id"]:c for c in plan["characters"]};cast=d["cast"];count=len(cast)
-    spacing=1.3 if d["action"]=="hug" else 1.48
-    target=-(count-1)*spacing/2
+    spacing=1.24 if d["action"]=="hug" else 1.48;rigs={}
     for idx,cid in enumerate(cast):
-        x=(idx-(count-1)/2)*spacing;r=character(chars[cid],x,0,d["action"],s["stage"])
-        if d["action"]=="hug" and count>=2:
-            r["root"].rotation_euler.z=(.28 if idx==0 else -.28)
-        animate(r,s,plan["fps"],s["lines"],cid)
-    for i,p in enumerate(d["props"]):prop(p,(-1 if i%2==0 else 1)*(1.7+(i//2)*.65),-.25)
-    # Multiple camera cuts keep long beats from remaining one static shot.
-    first=s["frame_start"];last=s["frame_end"];step=plan["fps"]*6
-    starts=list(range(first,last+1,step));cams=[]
-    for i,fr in enumerate(starts):
-        mode=d["camera"]
-        if mode=="auto":mode=("close" if i%3==2 else "medium" if i%3==0 else "wide") if s["stage"]!="rule" else "medium"
-        if s["stage"]=="ending" and i==len(starts)-1:mode="close"
-        if count>=3 and mode=="medium":mode="wide"
-        cams.append(camera(scene,f"Camera {i+1} {mode}",mode,target,fr,(starts[i+1]-1 if i+1<len(starts) else last),count,(-1)**i))
+        x=(idx-(count-1)/2)*spacing;r=character(chars[cid],x,0,d["action"],s["stage"]);rigs[cid]=r
+        animate(r,s,plan["fps"],cid,idx,count)
+    props=[]
+    for i,p in enumerate(d["props"]):
+        obj=group_prop(p,(-1 if i%2==0 else 1)*(1.55+(i//2)*.65),-.25);props.append(obj)
+        if i==0 and p in ("coin","gift","teddy","books"):transfer_prop(obj,rigs,d["action"],s["frame_start"],s["frame_end"])
+    rule_effect(scene,s.get("rule_effect","none"),s["stage"],plan["fps"],rigs)
+    first=s["frame_start"];last=s["frame_end"];cams=[]
+    shots=s.get("shots") or [{"start_frame":first,"end_frame":last,"mode":"medium","focus":cast[0] if cast else None,"motion":"push","angle":1}]
+    for i,shot in enumerate(shots):
+        cams.append(camera(scene,f"Shot {i+1} {shot['mode']}",shot,rigs,props,count))
     scene.camera=cams[0];scene.frame_set(first)
     return scene
 
@@ -279,7 +421,7 @@ def main():
     scenes=[]
     for s in selected:scenes.append(build_scene(plan,s,quality))
     if kind=="preview":
-        scene=scenes[0];scene.frame_set(scene.frame_start+min(8,(scene.frame_end-scene.frame_start)//2));scene.render.filepath=str(root/"preview.png")
+        scene=scenes[0];scene.frame_set(scene.frame_end if selected[0]["stage"]=="ending" else scene.frame_start+min(8,(scene.frame_end-scene.frame_start)//2));scene.render.filepath=str(root/"preview.png")
         bpy.context.window.scene=scene;bpy.ops.render.render(write_still=True,scene=scene.name)
     elif kind=="blend":
         bpy.context.window.scene=master;seq=master.sequence_editor_create();strips=seq.strips if hasattr(seq,"strips") else seq.sequences

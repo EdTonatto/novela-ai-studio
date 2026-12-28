@@ -17,14 +17,15 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from .voice import fingerprint, utc
+from .cinema import shots, performance
 
 Location = Literal["street","park","school","hospital","home","mansion","room"]
-Action = Literal["idle","talk","wave","walk","sad","celebrate","hug"]
-Camera = Literal["auto","wide","medium","close"]
+Action = Literal["idle","talk","wave","walk","sad","celebrate","hug","run","cry","play","give","pick_up","react"]
+Camera = Literal["auto","wide","medium","close","detail"]
 Mood = Literal["day","cool","warm","dramatic"]
 Prop = Literal["coin","gift","teddy","lemonade","dog","books"]
 COLOR_RE = r"^#[0-9A-Fa-f]{6}$"
-VERSION = "visual-1.0"
+VERSION = "visual-2.0"
 
 class Profile(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -41,6 +42,13 @@ class Direction(BaseModel):
     action: Action = "idle"
     camera: Camera = "auto"
     mood: Mood = "day"
+    expression: Literal["auto","neutral","happy","sad","worried","surprised","determined","angry","tender"] = "auto"
+    motion: Literal["auto","static","push","pull","track","orbit"] = "auto"
+    shot_seconds: float = Field(default=4.5,ge=1.5,le=10)
+    focus: str | None = Field(default=None,max_length=64)
+    lip_sync: bool = True
+    end_face_light: bool = True
+    rule_effect: Literal["auto","none","coins","clock","glow","barrier"] = "auto"
     cast: list[str] = Field(default_factory=list,max_length=4)
     props: list[Prop] = Field(default_factory=list,max_length=4)
 
@@ -92,11 +100,17 @@ def auto_direction(s,lines,characters):
     stage=s["stage"];action={"rule":"talk","example":"wave","problem":"sad","attempt":"walk","twist":"talk","ending":"celebrate"}[stage]
     if includes(text,"abrac","hug") and len(cast)>1:action="hug"
     elif includes(text,"acen","wave"):action="wave"
+    elif includes(text,"correndo","correu","correr","running","run "):action="run"
+    elif includes(text,"chor","cry","tears"):action="cry"
+    elif includes(text,"brinc","play"):action="play"
+    elif includes(text,"entreg","deu ","give","hand over"):action="give"
+    elif includes(text,"pegou","pegar","pick up","recolh"):action="pick_up"
+    elif stage=="twist":action="react"
     props=[]
     for p,words in [("coin",("moeda","coin")),("teddy",("ursinho","teddy")),("lemonade",("limonada","lemonade")),("dog",("cachorro","dog")),("books",("livro","book")),("gift",("presente","gift"))]:
         if includes(text,*words):props.append(p)
     mood={"problem":"cool","twist":"dramatic","ending":"warm"}.get(stage,"day")
-    return Direction(location=location,action=action,mood=mood,camera="close" if stage=="ending" else "auto",cast=cast[:4],props=props[:4])
+    return Direction(location=location,action=action,mood=mood,camera="auto",cast=cast[:4],props=props[:4])
 
 class VisualService:
     def __init__(self,timeline):
@@ -115,12 +129,32 @@ class VisualService:
         chars=[]
         for c in t["characters"]:chars.append({**c,"profile":settings.characters.get(c["id"],auto_profile(c)).model_dump()})
         ids={c["id"] for c in chars}
-        scenes=[]
+        scenes=[];attempt=0
+        voice_state=self.timeline.voice.state(id)
+        if voice_state["revision"]!=t["revision"]:raise HTTPException(409,"Roteiro alterado durante a direção cinematográfica.")
+        clip_ids={l["key"]:l["clip_id"] for l in t["lines"]}
+        clips={l["key"]:l["clip"] for l in voice_state["lines"] if l.get("clip") and l["clip"]["id"]==clip_ids.get(l["key"])}
+        protagonist=next((c["id"] for c in chars if includes(norm(c["role"]),"protagon","narrador","narrator")),chars[0]["id"] if chars else None)
         for s in t["scenes"]:
             lines=[l for l in t["lines"] if l["scene_id"]==s["id"]]
             d=settings.scenes.get(s["id"],auto_direction(s,lines,chars))
             d=d.model_copy(update={"cast":[c for c in d.cast if c in ids]})
-            scenes.append({**s,"direction":d.model_dump(),"lines":lines})
+            if d.focus not in d.cast:d=d.model_copy(update={"focus":None})
+            if s["stage"]=="attempt":attempt+=1
+            scene={**s,"direction":d.model_dump(),"lines":lines}
+            fx=d.rule_effect
+            if fx=="auto":
+                rule=norm(t["rule"]+" "+s["visual_direction"])
+                fx="none"
+                if s["stage"] in ("rule","example","twist"):
+                    if includes(rule,"moeda","coin","dinheiro","money"):fx="coins"
+                    elif includes(rule,"relogio","clock","tempo","time"):fx="clock"
+                    elif includes(rule,"luz","light","brilh","glow"):fx="glow"
+                    elif includes(rule,"barreira","barrier","invisivel","invisible"):fx="barrier"
+            scene["rule_effect"]=fx
+            scene["shots"]=shots(scene,t["fps"],protagonist)
+            scene["performance"]=performance(scene,clips,t["fps"],attempt)
+            scenes.append(scene)
         result={"engine_version":VERSION,"timeline_id":t["plan_id"],"revision":t["revision"],"version":version,"project_id":id,"title":t["title"],"rule":t["rule"],"new_rule":t["new_rule"],"style":t["style"],"fps":t["fps"],"width":1080,"height":1920,"frame_end":t["frame_end"],"duration_ms":t["duration_ms"],"audio_complete":t["audio_complete"],"characters":chars,"scenes":scenes,"warnings":t["warnings"]+t["blockers"]}
         if t["style"]!="blocky-original-3d":result["warnings"].append("Esta fase usa somente o estilo blocado procedural; outros estilos ainda não estão disponíveis.")
         result["plan_id"]=fingerprint(result);return result
@@ -129,7 +163,7 @@ class VisualService:
         if body.revision!=p["revision"] or body.version!=p["version"]:raise HTTPException(409,"Projeto ou direção alterado. Recarregue.")
         chars={c["id"] for c in p["characters"]};scenes={s["id"] for s in p["scenes"]}
         if not set(body.settings.characters)<=chars or not set(body.settings.scenes)<=scenes:raise HTTPException(400,"ID de personagem ou cena inválido.")
-        if any(not set(d.cast)<=chars or len(d.cast)!=len(set(d.cast)) for d in body.settings.scenes.values()):raise HTTPException(400,"Elenco inválido.")
+        if any(not set(d.cast)<=chars or (d.focus is not None and d.focus not in d.cast) or len(d.cast)!=len(set(d.cast)) for d in body.settings.scenes.values()):raise HTTPException(400,"Elenco inválido.")
         with self.store.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             r=db.execute("SELECT version FROM visual_settings WHERE project_id=?",(id,)).fetchone()
