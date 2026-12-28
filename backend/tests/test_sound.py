@@ -77,3 +77,4 @@ class SoundIntegrationTests(unittest.TestCase):
         self.assertEqual(manifest["sound"]["sound_plan_id"],s["sound_plan_id"])
         self.assertGreaterEqual(len(manifest["sound_assets"]),4)
         self.assertTrue((root/"final.mp4").is_file())
+        self.assertTrue(all(a["usage_count"]==1 for a in self.c.get("/api/sound/library").json()["assets"]))

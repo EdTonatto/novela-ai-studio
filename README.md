@@ -1,5 +1,5 @@
-# Novela AI Studio · 0.5.1
-Orquestrador de produção de histórias animadas, Hybrid Mode. O ChatGPT prepara roteiro e direção; o aplicativo local importa e organiza. A fase 2 adiciona HeyGen Turbo/Instant; a fase 3 calcula a timeline, sincroniza legendas, monta a narração e prepara um arquivo de timing para Blender. A fase 4 gera cenas 3D estilizadas no Blender e vídeo visual; a fase 5 monta narração, legendas, trilhas opcionais e MP4 final localmente. A fase 5.1 adiciona a direção sonora adaptativa e uma biblioteca de áudio compartilhada. Nenhuma síntese paga ocorre sem confirmação local.
+# Novela AI Studio · 0.5.2
+Orquestrador de produção de histórias animadas, Hybrid Mode. O ChatGPT prepara roteiro e direção; o aplicativo local importa e organiza. A fase 2 adiciona HeyGen Turbo/Instant; a fase 3 calcula a timeline, sincroniza legendas, monta a narração e prepara um arquivo de timing para Blender. A fase 4 gera cenas 3D estilizadas no Blender e vídeo visual; a fase 5 monta narração, legendas, trilhas opcionais e MP4 final localmente. A fase 5.1 adiciona a direção sonora adaptativa e uma biblioteca de áudio compartilhada. A fase 5.2 permite importar e exportar pacotes sonoros, editar metadados e acompanhar uso. Nenhuma síntese paga ocorre sem confirmação local.
 
 ## Fase 1
 - Aplicativo React/TypeScript, API FastAPI em loopback (127.0.0.1:8765), SQLite local em `~/.novela-ai/studio.sqlite3`.
@@ -67,6 +67,20 @@ Orquestrador de produção de histórias animadas, Hybrid Mode. O ChatGPT prepar
 - Na aba **Montagem**, selecione **Adaptativo** (padrão da interface), usando o plano aprovado da timeline atual. FFmpeg mistura as pistas com ducking na música durante as falas, fades e limitador, preservando os frames e o alinhamento. O modo **Manual** mantém a montagem da fase 5 e pode ser usado sem biblioteca. Os efeitos manuais, quando configurados, são adicionais.
 - Alterações na timeline exigem nova aprovação; arquivar um áudio usado ou alterar seu tipo invalida a aprovação. O plano e seus ativos entram no manifesto da montagem. Até 60 regiões por plano, 180 s de duração; o motor não gera música nem efeitos por IA. A sugestão de catálogo inicial está em [docs/sound-library-starter.md](docs/sound-library-starter.md).
 - Validação automatizada: seleção de arco emocional, crossfade, importação e edição de catálogo, versionamento do plano e render audiovisual real com FFmpeg. Não foram avaliadas faixas musicais reais nem exportações completas de 2–3 minutos em Windows.
+
+
+## Fase 5.2 — Sound Library Manager
+1. Baixe o Starter Sound Pack separadamente (o repositório não contém músicas). Na aba **Som**, clique **Importar pacote ZIP** e selecione o arquivo completo, sem extrair. Aguarde o resultado de importação: os arquivos são validados, convertidos para WAV PCM16 estéreo 48 kHz e catalogados conforme o manifesto. O catálogo não altera planos já aprovados. Para aplicar novas trilhas, recalcule as sugestões e aprove a direção.
+2. A importação aceita pacotes `novela-sound-pack` versão 1, com `manifest.json` na raiz e caminhos relativos de áudios. Cada entrada deve ter `path`, `name`, `kind`, `category`, `sha256` do arquivo no ZIP. Campos opcionais: `origin`, `active`, `favorite`, `tags`, `intensity`, `rhythm`, `instruments`. Campos informativos como duração não substituem a duração medida pelo FFmpeg. ZIPs inseguros, arquivos corrompidos, categorias incompatíveis e checksums incorretos são rejeitados antes de inserir qualquer áudio.
+3. Cópias idênticas (hash do arquivo original ou WAV convertido) na mesma combinação de tipo/categoria são ignoradas, preservando metadados e favoritos existentes; o mesmo som em categorias diferentes é permitido. Não há detecção de similaridade musical ou fingerprint acústico de diferentes codificações.
+4. Filtre por tipo, categoria, favoritos, arquivados, tags e instrumentos; ordene por nome, menor uso ou uso recente. Edite intensidade, ritmo, instrumentos, nome, origem/licença e tags manualmente. As sugestões priorizam menor contagem de montagens bem-sucedidas, depois uso menos recente, favoritos e desempate determinístico. O histórico conta uma vez por áudio por montagem adaptativa concluída (a partir da 0.5.2), não por trecho nem por visualização.
+5. **Exportar backup ZIP** gera um pacote com WAVs originais do catálogo local, ativos e arquivados, metadados e checksums. Pode reimportá-lo em outro Studio. O backup é do catálogo, não dos projetos nem do histórico de montagens; IDs podem ser recriados na nova instalação. O limite por pacote é 500 áudios, 512 MiB compactados e 2 GiB descompactados/decodificados, 40 MiB por arquivo (WAV de pacote até 116 MiB para acomodar o PCM de 10 minutos). O backup pode ser armazenado manualmente em nuvem; não há integração automática com Cloudflare R2, nem transferência de áudio via MCP nesta fase.
+6. A pasta padrão continua `~/.novela-ai/assembly/sound-library/`. Para mudar de disco, feche o Studio/backend, faça backup do banco e dos áudios, copie todo o conteúdo da pasta antiga para a nova (mantendo os nomes UUID), e configure `NOVELA_SOUND_LIBRARY_DIR` antes de reiniciar. Por exemplo, no PowerShell:
+   ```powershell
+   $env:NOVELA_SOUND_LIBRARY_DIR = "D:\NovelaAI\SoundLibrary"
+   ```
+   A aba Som mostra o caminho efetivo. Não há movimentação automática nem exclusão da pasta antiga. O SQLite continua no local original.
+7. Validado por testes de importação, deduplicação, segurança de ZIP, restauração, metadados, favoritos, uso e render adaptativo; teste real com Starter Sound Pack de 100 áudios, reimportação com 100 duplicados, exportação e verificação do ZIP. Não houve teste de instalação no Windows nem sincronização de backup com nuvem.
 
 
 ## Windows

@@ -2,6 +2,9 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import os
+import threading
 import json
 import shutil
 import unicodedata
@@ -29,6 +32,11 @@ class Metadata(BaseModel):
     category:str=Field(min_length=1,max_length=32)
     origin:str=Field(default="",max_length=300)
     active:bool=True
+    favorite:bool=False
+    tags:list[str]=Field(default_factory=list,max_length=20)
+    intensity:Literal["","low","medium","high"]=""
+    rhythm:str=Field(default="",max_length=80)
+    instruments:str=Field(default="",max_length=150)
 
 class Cue(BaseModel):
     model_config=ConfigDict(extra="forbid")
@@ -61,7 +69,7 @@ def pick(assets,kind,category,seed,fallback=True):
     if not available and fallback and kind=="music":
         available=[a for a in assets if a["kind"]==kind and a["category"]=="neutral" and a["active"]]
     if not available:return None
-    return min(available,key=lambda a:fingerprint([seed,a["id"]]))["id"]
+    return min(available,key=lambda a:(a.get("usage_count",0),a.get("last_used_at") or "",not a.get("favorite",False),fingerprint([seed,a["id"]])))["id"]
 
 def scene_mood(scene,lines,attempt):
     stage=scene["stage"]
@@ -136,21 +144,56 @@ def region_windows(cues):
 class SoundService:
     def __init__(self,assembly):
         self.assembly=assembly;self.timeline=assembly.timeline;self.store=assembly.store
-        self.root=assembly.root/"sound-library";self.root.mkdir(exist_ok=True)
+        self.root=Path(os.getenv("NOVELA_SOUND_LIBRARY_DIR") or assembly.root/"sound-library").expanduser().resolve();self.root.mkdir(parents=True,exist_ok=True)
+        self.library_lock=threading.RLock()
         with self.store.connect() as db:
             db.executescript("""CREATE TABLE IF NOT EXISTS sound_assets(id TEXT PRIMARY KEY,name TEXT NOT NULL,kind TEXT NOT NULL,category TEXT NOT NULL,origin TEXT NOT NULL,active INTEGER NOT NULL,duration REAL NOT NULL,created_at TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS sound_plans(project_id TEXT PRIMARY KEY,timeline_id TEXT NOT NULL,version INTEGER NOT NULL,cues TEXT NOT NULL);""")
+            columns={r["name"] for r in db.execute("PRAGMA table_info(sound_assets)")}
+            for col,definition in {"sha256":"TEXT","source_sha256":"TEXT","favorite":"INTEGER NOT NULL DEFAULT 0","tags":"TEXT NOT NULL DEFAULT '[]'","intensity":"TEXT NOT NULL DEFAULT ''","rhythm":"TEXT NOT NULL DEFAULT ''","instruments":"TEXT NOT NULL DEFAULT ''"}.items():
+                if col not in columns:db.execute(f"ALTER TABLE sound_assets ADD COLUMN {col} {definition}")
+            db.executescript("""CREATE INDEX IF NOT EXISTS sound_hash ON sound_assets(kind,category,sha256);
+            CREATE TABLE IF NOT EXISTS sound_usage(asset_id TEXT NOT NULL,project_id TEXT NOT NULL,job_id TEXT NOT NULL,used_at TEXT NOT NULL,PRIMARY KEY(asset_id,job_id));
+            CREATE INDEX IF NOT EXISTS sound_usage_asset ON sound_usage(asset_id,used_at);""")
+        self.backfill_hashes()
+    def backfill_hashes(self):
+        with self.store.connect() as db:
+            rows=db.execute("SELECT id FROM sound_assets WHERE sha256 IS NULL").fetchall()
+            for r in rows:
+                p=self.path(r["id"])
+                if p.is_file():db.execute("UPDATE sound_assets SET sha256=? WHERE id=?",(self.hash_file(p),r["id"]))
+    @staticmethod
+    def hash_file(path):
+        h=hashlib.sha256()
+        with path.open("rb") as f:
+            for b in iter(lambda:f.read(1024*1024),b""):h.update(b)
+        return h.hexdigest()
+    def view(self,r):
+        r=dict(r);r["active"]=bool(r["active"]) and self.path(r["id"]).is_file()
+        r["favorite"]=bool(r["favorite"]);r["tags"]=json.loads(r["tags"])
+        return r
+    def usage(self,aid):
+        self.asset(aid)
+        with self.store.connect() as db:return [dict(r) for r in db.execute("SELECT u.project_id,u.job_id,u.used_at FROM sound_usage u WHERE asset_id=? ORDER BY used_at DESC LIMIT 100",(aid,))]
+    def record_usage(self,db,project_id,job_id,sound,now):
+        if sound:
+            db.executemany("INSERT OR IGNORE INTO sound_usage VALUES(?,?,?,?)",[(aid,project_id,job_id,now) for aid in sorted({c["asset_id"] for c in sound["cues"] if c["asset_id"] and c["gain"]>0})])
     def path(self,aid):return self.root/(str(uuid.UUID(aid))+".wav")
     def library(self):
-        with self.store.connect() as db:rows=[dict(r) for r in db.execute("SELECT * FROM sound_assets ORDER BY kind,category,name,id")]
-        for r in rows:r["active"]=bool(r["active"]) and self.path(r["id"]).is_file()
-        return rows
+        with self.store.connect() as db:return [self.view(r) for r in db.execute("SELECT a.*,COALESCE(u.usage_count,0) AS usage_count,u.last_used_at FROM sound_assets a LEFT JOIN (SELECT asset_id,COUNT(*) AS usage_count,MAX(used_at) AS last_used_at FROM sound_usage GROUP BY asset_id) u ON a.id=u.asset_id ORDER BY kind,category,name,id")]
     def asset(self,aid,active=False):
         with self.store.connect() as db:r=db.execute("SELECT * FROM sound_assets WHERE id=?",(aid,)).fetchone()
         if not r or not self.path(aid).is_file() or (active and not r["active"]):raise HTTPException(404,"Áudio não disponível na biblioteca.")
-        r=dict(r);r["active"]=bool(r["active"]);return r
+        return self.view(r)
     def validate_meta(self,m):
         if m.category not in CATEGORIES[m.kind]:raise HTTPException(400,"Categoria incompatível com o tipo de áudio.")
+        if any(not t.strip() or len(t)>60 for t in m.tags):raise HTTPException(400,"Tags devem ter de 1 a 60 caracteres.")
+    def insert_asset(self,db,aid,meta,duration,canonical_hash,source_hash):
+        db.execute("""INSERT INTO sound_assets(id,name,kind,category,origin,active,duration,created_at,sha256,source_sha256,favorite,tags,intensity,rhythm,instruments)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",(aid,meta.name,meta.kind,meta.category,meta.origin,int(meta.active),duration,utc(),canonical_hash,source_hash,int(meta.favorite),json.dumps(meta.tags,ensure_ascii=False),meta.intensity,meta.rhythm,meta.instruments))
+    def find_duplicate(self,db,meta,canonical_hash,source_hash):
+        rows=db.execute("SELECT id FROM sound_assets WHERE kind=? AND category=? AND (sha256=? OR source_sha256=?)",(meta.kind,meta.category,canonical_hash,source_hash))
+        return next((r["id"] for r in rows if self.path(r["id"]).is_file()),None)
     async def upload(self,request,filename,meta):
         from .assembly import FORMATS,MAX_UPLOAD
         self.validate_meta(meta)
@@ -167,16 +210,23 @@ class SoundService:
                     f.write(chunk)
             if not n:raise HTTPException(400,"Arquivo vazio.")
             duration=await asyncio.to_thread(self.assembly.convert_asset,temp,dest,suffix)
-            with self.store.connect() as db:db.execute("INSERT INTO sound_assets VALUES(?,?,?,?,?,?,?,?)",(aid,meta.name,meta.kind,meta.category,meta.origin,int(meta.active),duration,utc()))
-            return self.asset(aid)
+            canonical_hash=await asyncio.to_thread(self.hash_file,dest);source_hash=await asyncio.to_thread(self.hash_file,temp)
+            with self.library_lock,self.store.connect() as db:
+                db.execute("BEGIN IMMEDIATE")
+                existing=self.find_duplicate(db,meta,canonical_hash,source_hash)
+                if not existing:self.insert_asset(db,aid,meta,duration,canonical_hash,source_hash)
+            if existing:
+                dest.unlink(missing_ok=True);return {**self.asset(existing),"duplicate":True}
+            return {**self.asset(aid),"duplicate":False}
         except HTTPException:
             dest.unlink(missing_ok=True);raise
         except Exception:
             dest.unlink(missing_ok=True);raise HTTPException(400,"Áudio inválido ou maior que 10 minutos.")
         finally:temp.unlink(missing_ok=True)
     def update_asset(self,aid,m):
-        self.validate_meta(m);self.asset(aid)
-        with self.store.connect() as db:db.execute("UPDATE sound_assets SET name=?,kind=?,category=?,origin=?,active=? WHERE id=?",(m.name,m.kind,m.category,m.origin,int(m.active),aid))
+        self.validate_meta(m);old=self.asset(aid)
+        m=m.model_copy(update={k:old[k] for k in ("favorite","tags","intensity","rhythm","instruments") if k not in m.model_fields_set})
+        with self.library_lock,self.store.connect() as db:db.execute("UPDATE sound_assets SET name=?,kind=?,category=?,origin=?,active=?,favorite=?,tags=?,intensity=?,rhythm=?,instruments=? WHERE id=?",(m.name,m.kind,m.category,m.origin,int(m.active),int(m.favorite),json.dumps(m.tags,ensure_ascii=False),m.intensity,m.rhythm,m.instruments,aid))
         return self.asset(aid)
     def validate_cues(self,plan,cues):
         if len(cues)>60:raise HTTPException(400,"Até 60 eventos sonoros.")
@@ -225,7 +275,14 @@ class SoundService:
 def sound_router(service):
     r=APIRouter(prefix="/api")
     @r.get("/sound/library")
-    def library():return {"assets":service.library(),"categories":CATEGORIES}
+    def library():return {"assets":service.library(),"categories":CATEGORIES,"storage_path":str(service.root)}
+    from .sound_pack import import_pack, export_pack
+    @r.post("/sound/library/import-pack")
+    async def pack_import(request:Request):return await import_pack(service,request)
+    @r.get("/sound/library/export-pack")
+    def pack_export():return export_pack(service)
+    @r.get("/sound/library/{asset_id}/usage")
+    def usage(asset_id:uuid.UUID):return service.usage(str(asset_id))
     @r.post("/sound/library",status_code=201)
     async def upload(request:Request,filename:str=Query(min_length=1,max_length=150),name:str=Query(min_length=1,max_length=150),kind:Kind="music",category:str="neutral",origin:str=Query("",max_length=300)):
         return await service.upload(request,filename,Metadata(name=name,kind=kind,category=category,origin=origin))

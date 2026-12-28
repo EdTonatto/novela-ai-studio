@@ -324,7 +324,10 @@ class AssemblyService:
             if self.cancelled:raise RuntimeError("cancelled")
             result=verify_video(root/"final.mp4",plan,final=True)
             (root/"result.json").write_text(json.dumps(result,indent=2),encoding="utf8")
-            self.status(jid,"ready")
+            with self.store.connect() as db:
+                now=utc()
+                self.sound.record_usage(db,plan["project_id"],jid,sound,now)
+                db.execute("UPDATE assembly_jobs SET status='ready',updated_at=?,error=NULL WHERE id=?",(now,jid))
         except Exception as e:
             self.status(jid,"cancelled" if self.cancelled else "failed",None if self.cancelled else str(e)[:300])
         finally:
