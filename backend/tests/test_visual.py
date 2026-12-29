@@ -12,7 +12,7 @@ class VisualTests(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory();self.app=make_app(Path(self.tmp.name)/"test.sqlite")
         self.client=TestClient(self.app,headers=H)
-        self.p=self.client.post("/api/projects",json=json.loads(SAMPLE.read_text())).json()
+        self.p=self.client.post("/api/projects",json=json.loads(SAMPLE.read_text(encoding="utf-8"))).json()
         self.path=f"/api/projects/{self.p['id']}/visual"
     def tearDown(self):
         self.client.close();self.app.state.visual.shutdown();self.tmp.cleanup()
