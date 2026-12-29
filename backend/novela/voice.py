@@ -45,10 +45,14 @@ class QuoteRequest(BaseModel):
 class ConfirmRequest(BaseModel):
     quote_id:str
     confirm_paid:Literal[True]
+    accept_unestimated:bool=False
 
 class ProviderError(Exception):
     def __init__(self,message,uncertain=False):
         super().__init__(message);self.uncertain=uncertain
+
+class EstimateUnavailable(ProviderError):
+    """A valid request whose cost HeyGen cannot quote in advance."""
 
 class VoiceProvider(Protocol):
     @property
@@ -70,8 +74,23 @@ class HeyGenProvider:
         except httpx.RequestError:
             raise ProviderError("Falha de comunicação com HeyGen. Confira o histórico de uso antes de repetir.",path.endswith("/tts"))
         if response.status_code>=300:
-            hints={400:"Parâmetros ou voz incompatíveis",401:"Chave HeyGen inválida",402:"Saldo insuficiente",403:"Permissão insuficiente",429:"Limite de requisições"}
-            raise ProviderError(f"HeyGen HTTP {response.status_code}: {hints.get(response.status_code,'serviço indisponível')}.",path.endswith("/tts") and response.status_code>=500)
+            # Keep diagnostics bounded; never forward arbitrary provider error text (may echo inputs).
+            try:
+                detail=response.json().get("error",{})
+                if not isinstance(detail,dict):detail={}
+            except (ValueError,AttributeError):detail={}
+            def safe_id(value):
+                return value if isinstance(value,str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,80}",value) else ""
+            code=safe_id(detail.get("code"))
+            param=safe_id(detail.get("param"))
+            request_id=safe_id(response.headers.get("X-HeyGen-Request-Id") or detail.get("request_id"))
+            operation="estimativa" if path.endswith("/estimate") else "síntese" if path.endswith("/tts") else "catálogo de vozes"
+            hints={400:"Parâmetros ou voz incompatíveis",401:"Chave HeyGen inválida",402:"Saldo insuficiente",403:"Permissão insuficiente",422:"Requisição não processável",429:"Limite de requisições"}
+            diagnostic="; ".join(v for v in (f"código: {code}" if code else "",f"campo: {param}" if param else "",f"request ID: {request_id}" if request_id else "") if v)
+            suffix=f" ({diagnostic})" if diagnostic else ""
+            if path.endswith("/estimate") and response.status_code==422 and code=="not_estimable":
+                raise EstimateUnavailable("HeyGen não informa preço antecipado para esta conta"+suffix+".")
+            raise ProviderError(f"HeyGen HTTP {response.status_code} na {operation}: {hints.get(response.status_code,'serviço indisponível' if response.status_code>=500 else 'requisição recusada')}{suffix}.",path.endswith("/tts") and response.status_code>=500)
         try: return response.json(),response.headers.get("X-Request-Id")
         except ValueError: raise ProviderError("Resposta inválida do HeyGen.",path.endswith("/tts"))
     async def voices(self,kind,language,search,token):
@@ -271,7 +290,10 @@ class VoiceService:
                     if not old["audio_available"]:raise HTTPException(409,"Existe tentativa pendente/incerta. Confira o uso e solicite regeneração explícita.")
                     spec.update(cached_id=old["id"],cost={"amount":0,"unit":None})
                 else:
-                    spec["cached_id"]=None;spec["cost"]=await self.provider.estimate(spec["payload"])
+                    spec["cached_id"]=None
+                    try:spec["cost"]=await self.provider.estimate(spec["payload"])
+                    except EstimateUnavailable:
+                        spec["cost"]={"amount":None,"unit":None}
                 spec["regenerate"]=req.regenerate;items.append(spec)
         qid=str(uuid.uuid4());expires=time.time()+600
         with self.store.connect() as db:
@@ -281,7 +303,7 @@ class VoiceService:
         for item in items:
             unit=item["cost"]["unit"]
             if unit:totals[unit]=totals.get(unit,0)+item["cost"]["amount"]
-        return {"id":qid,"expires_at":expires,"count":len(items),"new_calls":sum(i["cached_id"] is None for i in items),"characters":sum(i["characters"] for i in items if i["cached_id"] is None),"totals":totals,"items":[{k:v for k,v in i.items() if k!="payload"} for i in items]}
+        return {"id":qid,"expires_at":expires,"unestimated_calls":sum(i["cost"]["amount"] is None for i in items),"count":len(items),"new_calls":sum(i["cached_id"] is None for i in items),"characters":sum(i["characters"] for i in items if i["cached_id"] is None),"totals":totals,"items":[{k:v for k,v in i.items() if k!="payload"} for i in items]}
     async def generate(self,id,req,should_stop=None):
         async with self.lock:
             p,story=self.project(id);profiles=self.profiles(id);lines=self.lines(story)
@@ -290,6 +312,8 @@ class VoiceService:
                 if not row or row["expires"]<time.time() or row["consumed"]:raise HTTPException(409,"Estimativa expirada ou já utilizada.")
                 if row["revision"]!=p["revision"]:raise HTTPException(409,"Roteiro mudou; gere nova estimativa.")
                 items=json.loads(row["items"])
+                if any(i["cost"]["amount"] is None for i in items) and not req.accept_unestimated:
+                    raise HTTPException(409,"Confirme explicitamente a geração sem preço antecipado.")
                 for item in items:
                     scene,line=lines[item["line_key"]];profile=profiles.get(line.character_id)
                     try:current=self.spec(id,story,item["line_key"],scene,line,profile,item["model"])["signature"] if profile else None

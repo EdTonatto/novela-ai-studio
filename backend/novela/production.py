@@ -30,6 +30,7 @@ class Action(BaseModel):
     quote_id:uuid.UUID|None=None
     sound_plan_id:str|None=Field(default=None,pattern=r"^[0-9a-f]{64}$")
     confirm_paid:bool=False
+    accept_unestimated:bool=False
 
 class ProductionService:
     def __init__(self,store,voice,timeline,visual,assembly,intelligence):
@@ -62,12 +63,15 @@ class ProductionService:
             for r in db.execute("SELECT status,cost_unit,SUM(cost) AS amount FROM voice_clips WHERE project_id=? AND cost_unit IS NOT NULL GROUP BY status,cost_unit",(pid,)):
                 totals.setdefault(r["status"],{})[r["cost_unit"]]=round(r["amount"] or 0,6)
         return totals
+    def unestimated_costs(self,pid):
+        with self.store.connect() as db:
+            return {r["status"]:r["n"] for r in db.execute("SELECT status,COUNT(*) AS n FROM voice_clips WHERE project_id=? AND cost IS NULL GROUP BY status",(pid,))}
     def view(self,r):
         r=dict(r);p=self.store.get(r["project_id"])
         r["title"]=p["story"]["title"] if p else "Projeto indisponível"
         r["current_revision"]=p["revision"] if p else None
         for k in ("settings","quote","approved_quotes"):r[k]=json.loads(r[k]) if r[k] else None
-        r["cancel_requested"]=bool(r["cancel_requested"]);r["project_estimated_cost"]=self.costs(r["project_id"])
+        r["cancel_requested"]=bool(r["cancel_requested"]);r["project_estimated_cost"]=self.costs(r["project_id"]);r["project_unestimated_calls"]=self.unestimated_costs(r["project_id"])
         r["child_progress"]=None
         try:
             if r["status"]=="rendering":r["child_progress"]=self.visual.get(r["project_id"],r["visual_job_id"])["progress"]
@@ -115,8 +119,9 @@ class ProductionService:
             q=json.loads(j["quote"]) if j["quote"] else {}
             if status!="awaiting_voice" or not req.confirm_paid or str(req.quote_id)!=q.get("id"):raise HTTPException(409,"Confirme a estimativa atual explicitamente.")
             if q["expires_at"]<=time.time():raise HTTPException(409,"Estimativa expirada; solicite nova.")
+            if q.get("unestimated_calls",0) and not req.accept_unestimated:raise HTTPException(409,"Confirme explicitamente a geração sem preço antecipado.")
             # Persist intent for audit, but never resume voice_queued after a restart.
-            approvals=json.loads(j["approved_quotes"]);approvals.append({"id":q["id"],"totals":q["totals"],"new_calls":q["new_calls"],"approved_at":utc()})
+            approvals=json.loads(j["approved_quotes"]);approvals.append({"id":q["id"],"totals":q["totals"],"new_calls":q["new_calls"],"unestimated_calls":q.get("unestimated_calls",0),"accept_unestimated":req.accept_unestimated,"approved_at":utc()})
             self.change(jid,status="voice_queued",stage="voice",approved_quotes=json.dumps(approvals),error=None)
         elif req.action=="approve_sound":
             self.current(j)
@@ -217,7 +222,8 @@ class ProductionService:
                 selected={line["key"]:line["model"] for line in vocal["lines"]}
                 if any(selected.get(item["line_key"])!=item["model"] for item in q["items"]):raise HTTPException(409,"Modelo vocal alterado; solicite nova estimativa.")
                 self.change(jid,status="voicing")
-                result=await self.voice.generate(pid,ConfirmRequest(quote_id=q["id"],confirm_paid=True),should_stop=lambda:self.cancelled(jid) or self.store.get(pid)["revision"]!=j["revision"])
+                approval=next((a for a in reversed(json.loads(j["approved_quotes"])) if a["id"]==q["id"]),{})
+                result=await self.voice.generate(pid,ConfirmRequest(quote_id=q["id"],confirm_paid=True,accept_unestimated=approval.get("accept_unestimated",False)),should_stop=lambda:self.cancelled(jid) or self.store.get(pid)["revision"]!=j["revision"])
                 if self.cancelled(jid):self.cancel_now(jid);return
                 if result["error"]:raise HTTPException(409,result["error"])
                 self.current(j);self.prepared(self.raw(jid));return

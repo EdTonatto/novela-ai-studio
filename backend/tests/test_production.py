@@ -47,6 +47,19 @@ class ProductionTests(unittest.TestCase):
         self.assertEqual(self.action(j,"approve_sound",sound_plan_id="0"*64).status_code,409)
         self.assertEqual(self.action(j,"approve_sound",sound_plan_id=s["sound_plan_id"]).status_code,200)
         self.assertEqual(self.get(j)["stage"],"render");self.assertEqual(len(self.get(j)["approved_quotes"]),1)
+    def test_unestimated_production_requires_separate_permission(self):
+        from novela.voice import EstimateUnavailable
+        async def unavailable(p):raise EstimateUnavailable("not_estimable")
+        self.fake.estimate=unavailable
+        p=self.project();j=self.create(p,"voice_only");self.tick()
+        q=self.get(j)["quote"];self.assertEqual(q["unestimated_calls"],11)
+        self.assertEqual(self.action(j,"approve_voice",quote_id=q["id"],confirm_paid=True).status_code,409)
+        self.assertEqual(self.fake.paid,[])
+        r=self.action(j,"approve_voice",quote_id=q["id"],confirm_paid=True,accept_unestimated=True)
+        self.assertEqual(r.status_code,200,r.text);self.tick()
+        self.assertEqual(len(self.fake.paid),11)
+        self.assertEqual(self.get(j)["project_unestimated_calls"]["ready"],11)
+        self.assertTrue(self.get(j)["approved_quotes"][0]["accept_unestimated"])
     def test_restart_drops_paid_authorization(self):
         p=self.project();j=self.create(p);self.tick();self.authorize(j)
         reopened=make_app(self.db,self.fake).state.production

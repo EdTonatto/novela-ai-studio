@@ -2,7 +2,7 @@ import io, tempfile, unittest, wave
 from pathlib import Path
 from fastapi.testclient import TestClient
 from novela.app import make_app
-from novela.voice import ProviderError
+from novela.voice import ProviderError, EstimateUnavailable
 
 H={"X-Novela-Client":"studio"}
 class Fake:
@@ -40,6 +40,18 @@ class VoiceTests(unittest.TestCase):
         self.assertEqual(self.generate(q).status_code,409)
         q2=self.quote().json();self.assertEqual(q2["new_calls"],0);self.generate(q2);self.assertEqual(len(self.fake.paid),1)
         self.assertEqual(self.client.get(self.path).json()["lines"][0]["clip"]["id"],clip["id"])
+    def test_unestimated_requires_explicit_confirmation_and_reuses_cache(self):
+        async def unavailable(p):raise EstimateUnavailable("not_estimable")
+        self.fake.estimate=unavailable
+        q=self.quote().json()
+        self.assertEqual(q["unestimated_calls"],1);self.assertEqual(q["totals"],{})
+        self.assertEqual(self.generate(q).status_code,409)
+        self.assertEqual(self.fake.paid,[])
+        r=self.client.post(self.path+"/generate",json={"quote_id":q["id"],"confirm_paid":True,"accept_unestimated":True})
+        self.assertEqual(r.status_code,200,r.text)
+        self.assertIsNone(r.json()["clips"][0]["cost"])
+        self.assertEqual(self.quote().json()["unestimated_calls"],0)
+        self.assertEqual(len(self.fake.paid),1)
     def test_ab_and_stable_choice(self):
         q=self.quote(model="both",line_keys=["hook:0"]).json()
         self.assertEqual(q["new_calls"],2)
@@ -71,6 +83,26 @@ class VoiceTests(unittest.TestCase):
         self.assertEqual(self.client.post(self.path+"/quote",json={"revision":1},headers={"Origin":"https://evil.example"}).status_code,403)
 
 class ProviderContractTests(unittest.IsolatedAsyncioTestCase):
+    async def test_422_classifies_only_documented_estimate_error(self):
+        from unittest.mock import patch
+        import httpx
+        from novela.voice import HeyGenProvider
+        code="not_estimable"
+        def handler(req):
+            return httpx.Response(422,json={"error":{"code":code,"message":"private echo","param":"model"}},headers={"X-HeyGen-Request-Id":"safe-request"})
+        original=httpx.AsyncClient
+        with patch.dict("os.environ",{"HEYGEN_API_KEY":"fake-only"}),patch("novela.voice.httpx.AsyncClient",side_effect=lambda **kw:original(transport=httpx.MockTransport(handler),**kw)):
+            provider=HeyGenProvider()
+            with self.assertRaises(EstimateUnavailable):await provider.estimate({})
+            with self.assertRaises(ProviderError) as err:await provider.synthesize({})
+            self.assertNotIsInstance(err.exception,EstimateUnavailable)
+            self.assertIn("síntese",str(err.exception))
+            code="invalid_parameter"
+            with self.assertRaises(ProviderError) as err:await provider.estimate({})
+            self.assertNotIsInstance(err.exception,EstimateUnavailable)
+            self.assertIn("safe-request",str(err.exception))
+            self.assertIn("model",str(err.exception))
+            self.assertNotIn("private echo",str(err.exception))
     async def test_http_contract(self):
         from unittest.mock import patch
         import httpx, json
