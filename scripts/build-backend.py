@@ -20,14 +20,14 @@ def build():
     cmd=[sys.executable,"-m","PyInstaller","--noconfirm","--clean","--onedir","--name","novela-backend",
          "--distpath",str(work/"dist"),"--workpath",str(work/"work"),"--specpath",str(work),"--paths",str(backend),
          "--collect-submodules","uvicorn","--hidden-import","uvicorn.protocols.http.h11_impl","--hidden-import","uvicorn.loops.asyncio","--hidden-import","uvicorn.lifespan.on"]
-    for name in ("blender_import.py","visual_blender.py","model_import.py"):
+    for name in ("blender_import.py","visual_blender.py","model_import.py","web_engine.js"):
         cmd+=["--add-data",str(backend/"novela"/name)+":novela"]
     cmd+=[str(backend/"novela"/"desktop_entry.py")]
     subprocess.run(cmd,check=True,cwd=ROOT)
     shutil.copytree(work/"dist"/"novela-backend",output)
     binary=output/("novela-backend.exe" if sys.platform=="win32" else "novela-backend")
     assert binary.is_file()
-    for name in ("blender_import.py","visual_blender.py","model_import.py"):
+    for name in ("blender_import.py","visual_blender.py","model_import.py","web_engine.js"):
         assert (output/"_internal"/"novela"/name).is_file(),name
     print("Backend bundle:",output)
 if __name__=="__main__":

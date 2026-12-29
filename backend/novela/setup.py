@@ -107,7 +107,8 @@ class Setup:
     def state(self,details=False):
         with self.lock:
             found={k:shutil.which(k) for k in TOOL_NAMES}
-            result={"managed":self.managed,"secure_storage":self.managed and os.name=="nt","data_dir":str(self.root),"blender_dir":self.data.get("blender_dir",""),"ffmpeg_dir":self.data.get("ffmpeg_dir",""),"remote_url":os.environ.get("NOVELA_REMOTE_URL",""),"configured":{f:bool(os.environ.get(k)) for f,k in SECRET_KEYS.items()},"tools":found,"warning":self.warning}
+            from .web_render import browser_path
+            result={"web_browser":browser_path(),"managed":self.managed,"secure_storage":self.managed and os.name=="nt","data_dir":str(self.root),"blender_dir":self.data.get("blender_dir",""),"ffmpeg_dir":self.data.get("ffmpeg_dir",""),"remote_url":os.environ.get("NOVELA_REMOTE_URL",""),"configured":{f:bool(os.environ.get(k)) for f,k in SECRET_KEYS.items()},"tools":found,"warning":self.warning}
         if details:
             result["hardware"]=hardware();result["recommended_quality"]="draft"
             checks={}

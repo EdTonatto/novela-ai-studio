@@ -23,7 +23,7 @@ class ProductionRequest(BaseModel):
     project_id:uuid.UUID
     revision:int=Field(ge=1)
     quality:Literal["draft","standard","full"]="standard"
-    render_mode:Literal["economy","cinematic","hybrid"]="economy"
+    render_mode:Literal["economy","cinematic","hybrid","web"]="economy"
     confirm_ai:bool=False
     max_ai_shots:int=Field(default=0,ge=0,le=8)
     sound_mode:Literal["adaptive","voice_only"]="adaptive"
@@ -184,12 +184,21 @@ class ProductionService:
             if not s["approved"]:s=self.sound.save(j["project_id"],SoundUpdate(timeline_id=s["timeline_id"],version=s["version"],cues=s["cues"]))
             self.change(jid,status="queued",stage="render",sound_plan_id=s["sound_plan_id"],error=None)
         return self.view(self.raw(jid))
+    def check_renderer(self,j):
+        mode=json.loads(j["settings"]).get("render_mode","economy")
+        if not all(shutil.which(x) for x in ("ffmpeg","ffprobe")):raise HTTPException(503,"Instale FFmpeg e FFprobe antes de produzir.")
+        if mode=="web":
+            from .web_render import check_plan
+            try:check_plan(self.visual.plan(j["project_id"]))
+            except ValueError as e:raise HTTPException(400,str(e))
+        elif not shutil.which("blender"):raise HTTPException(503,"Instale Blender para este motor ou selecione Web.")
     def preflight(self,j):
         pid=j["project_id"]
         p=self.current(j)
         if p["issues"]:raise HTTPException(400,"Roteiro estruturalmente inválido.")
         if not self.intelligence.state(pid)["effective_approved"]:raise HTTPException(400,"Aprove a revisão narrativa na aba História antes de produzir.")
-        if not all(shutil.which(x) for x in ("blender","ffmpeg","ffprobe")):raise HTTPException(503,"Instale Blender, FFmpeg e FFprobe no PATH antes de gerar voz.")
+        self.check_renderer(j)
+
         v=self.voice.state(pid)
         errors=[l["error"] for l in v["lines"] if l["error"]]
         if errors:raise HTTPException(400,"Configure as vozes dos personagens na aba Vozes: "+errors[0])
@@ -290,7 +299,7 @@ class ProductionService:
             self.change(jid,status="preparing",stage="preflight")
             p=self.current(j);creative=p["story"].get("creative")
             if creative and creative["mode"]=="auto" and self.intelligence.state(pid)["effective_approved"]:
-                if not all(shutil.which(x) for x in ("blender","ffmpeg","ffprobe")):raise HTTPException(503,"Instale Blender, FFmpeg e FFprobe antes de produzir.")
+                self.check_renderer(j)
                 if self.voice.provider.configured:await self.voice.auto_cast(pid,j["revision"])
             if self.cancelled(jid):self.cancel_now(jid);return
             v=self.preflight(j)

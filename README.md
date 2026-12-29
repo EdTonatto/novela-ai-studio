@@ -236,3 +236,11 @@ e as categorias que não possuem áudio local permanecem silenciosas.
   máquina local. Não exige uma nova chave de API OpenAI.
 - A escolha de voz depende do catálogo real e de vozes ativas; se não encontrar
   opções compatíveis, a produção pausa para seleção manual. Não usa IDs fictícios.
+
+## v0.13 — Motor Web cinematográfico local (principal)
+
+- Na aba **Produção** ou **Visual 3D**, escolha **Web cinematográfico** (padrão na interface). O motor interpreta a direção por plano do MCP, com animação procedural, poses, expressões e sincronização labial aproximada, câmeras, iluminação, cenários, personagens originais estilizados, roupas e materiais com acabamento procedural. Não consome créditos de geração visual.
+- Requer Edge, Chrome ou Chromium instalado e FFmpeg para MP4. O Studio abre um navegador isolado em segundo plano, sem usar o perfil pessoal; não depende de CDN, servidor externo ou Blender. É possível definir `NOVELA_BROWSER_PATH`. A WebGL possui alternativa Canvas 2D quando indisponível. A montagem continua usando o áudio e as legendas da timeline.
+- **Blender econômico e cinematográfico** permanecem selecionáveis como alternativas, inclusive para exportar .blend, modelos importados e estilos humanos realistas. O modo híbrido com IA permanece disponível e requer Blender e autorização de consumo. Não há troca silenciosa de motor quando ocorrer erro.
+- O motor Web é uma primeira integração: personagens e materiais ainda são procedurais, sem rig esquelético importado, IK de contato ou mapas fotorealistas. Não oferece realismo humano. A qualidade e o desempenho dependem do navegador/GPU; a validação em Chromium real no Windows deve ser feita antes de uma produção longa. Prévias em rascunho são recomendadas.
+- O contrato JSON de direção continua compatível; a interface seleciona Web para novos trabalhos, enquanto clientes legados da API sem `render_mode` continuam usando o modo econômico.

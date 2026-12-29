@@ -19,7 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from .voice import fingerprint, utc
 from .cinema import shots, performance
 from .direction import CinematicDirection
-from . import hybrid
+from . import hybrid, web_render
 from .visual_library import VisualLibrary
 
 Location = Literal["street","park","school","hospital","home","mansion","room","bedroom","kitchen","shop","playground","beach","forest","plaza","bus_stop"]
@@ -28,7 +28,7 @@ Camera = Literal["auto","wide","medium","close","detail"]
 Mood = Literal["day","cool","warm","dramatic"]
 Prop = Literal["coin","gift","teddy","lemonade","dog","books","phone","backpack","umbrella","ball","flower","clock","key","heart"]
 COLOR_RE = r"^#[0-9A-Fa-f]{6}$"
-VERSION = "visual-4.0"
+VERSION = "visual-4.1"
 UUID_RE=r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
 
 def blender_failure(log_path,code):
@@ -118,7 +118,7 @@ class RenderRequest(BaseModel):
     kind: Literal["preview","blend","scene","movie"] = "preview"
     scene_id: str | None = Field(default=None,max_length=64)
     quality: Literal["draft","standard","full"] = "draft"
-    render_mode: Literal["economy","cinematic","hybrid"] = "economy"
+    render_mode: Literal["economy","cinematic","hybrid","web"] = "economy"
     confirm_ai: bool = False
     max_ai_shots: int = Field(default=0,ge=0,le=8)
 
@@ -248,6 +248,7 @@ class VisualService:
         try:
             meta=json.loads((self.jobdir(r["id"])/"plan.json").read_text(encoding="utf8"))
             r["render_mode"]=meta.get("render_mode","economy")
+            if r["render_mode"]=="web" and r["status"]!="ready":r["progress_detail"]="Preparando motor Web"
             status=self.jobdir(r["id"])/"hybrid_progress.json"
             if status.exists() and r["status"]=="running":
                 stats=json.loads(status.read_text());r.update(progress=99,progress_detail=f"IA: {stats['done']}/{stats['total']} planos")
@@ -269,7 +270,7 @@ class VisualService:
                     frames=re.findall(r"(?:Append frame |NOVELA_FRAME_RENDERED )(\d+)",tail)
                     if frames:
                         last=max(a-1,min(b,max(map(int,frames))));done=last-a+1
-                        r.update(progress=min(99,round(done*100/total)),frames_done=done,progress_detail="Renderizando frames no Blender")
+                        r.update(progress=min(99,round(done*100/total)),frames_done=done,progress_detail="Renderizando frames Web" if r["render_mode"]=="web" else "Renderizando frames no Blender")
                         if r["kind"]=="movie":
                             scenes=plan.get("scenes",[])
                             active=next((i for i,s in enumerate(scenes,1) if s["frame_start"]<=last<=s["frame_end"]),None)
@@ -294,7 +295,10 @@ class VisualService:
             try:hybrid.check(p,body.max_ai_shots,body.confirm_ai,body.scene_id if body.kind=="scene" else None)
             except ValueError as e:raise HTTPException(400,str(e))
             if not shutil.which("ffmpeg"):raise HTTPException(503,"FFmpeg necessário para modo híbrido.")
-        if not shutil.which("blender"):raise HTTPException(503,"Blender não encontrado no PATH.")
+        if body.render_mode=="web":
+            try:web_render.check_plan(p,body.kind)
+            except ValueError as e:raise HTTPException(400,str(e))
+        elif not shutil.which("blender"):raise HTTPException(503,"Blender não encontrado no PATH.")
         if body.kind=="movie" and not shutil.which("ffmpeg"):raise HTTPException(503,"FFmpeg necessário para juntar cenas.")
         with self.lock:
             if self.active:raise HTTPException(409,"Já existe um render local em execução.")
@@ -313,6 +317,18 @@ class VisualService:
     def run(self,jid,body):
         root=self.jobdir(jid);self.set_status(jid,"running")
         try:
+            if body.render_mode=="web":
+                p=json.loads((root/"plan.json").read_text(encoding="utf8"))
+                def start_proc(cmd,**kwargs):
+                    with self.lock:
+                        if self.cancel:raise RuntimeError("cancelled")
+                        self.proc=subprocess.Popen(cmd,cwd=root,**kwargs);return self.proc
+                with (root/"render.log").open("wb") as log:
+                    web_render.render(p,root,body,start_proc,lambda:self.cancel,log)
+                name={"preview":"preview.png","scene":"scene.mp4","movie":"movie.mp4"}[body.kind]
+                if not (root/name).is_file() or not (root/name).stat().st_size:raise RuntimeError("Motor Web não produziu saída.")
+                self.set_status(jid,"cancelled" if self.cancel else "ready")
+                return
             cmd=[shutil.which("blender"),"-b","--factory-startup","--disable-autoexec","-t",str(max(1,min(4,os.cpu_count() or 2))),"--python-exit-code","1","--python",str(Path(__file__).with_name("visual_blender.py")),"--",str(root/"plan.json"),str(root),body.kind,body.scene_id or "-",body.quality]
             with (root/"render.log").open("wb") as log:
                 with self.lock:
