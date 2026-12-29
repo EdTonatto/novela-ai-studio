@@ -27,27 +27,27 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          MCP_TOKEN: ${{ secrets.MCP_TOKEN }}
+          OAUTH_OWNER_SECRET: ${{ secrets.OAUTH_OWNER_SECRET }}
           WORKER_TOKEN: ${{ secrets.WORKER_TOKEN }}
         shell: bash
         run: |
           set -euo pipefail
-          for name in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID MCP_TOKEN WORKER_TOKEN; do
+          for name in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID OAUTH_OWNER_SECRET WORKER_TOKEN; do
             if [[ -z "${!name}" ]]; then echo "::error::Missing repository secret: $name"; exit 1; fi
           done
-          if [[ ${#MCP_TOKEN} -lt 32 || ${#WORKER_TOKEN} -lt 32 || "$MCP_TOKEN" == "$WORKER_TOKEN" ]]; then
-            echo "::error::MCP_TOKEN and WORKER_TOKEN must be distinct, at least 32 characters."
+          if [[ ${#OAUTH_OWNER_SECRET} -lt 32 || ${#WORKER_TOKEN} -lt 32 || "$OAUTH_OWNER_SECRET" == "$WORKER_TOKEN" ]]; then
+            echo "::error::OAUTH_OWNER_SECRET and WORKER_TOKEN must be distinct, at least 32 characters."
             exit 1
           fi
           secret_file="$(mktemp)"
           chmod 600 "$secret_file"
           trap 'rm -f "$secret_file"' EXIT
-          node -e 'const fs=require("node:fs");fs.writeFileSync(process.argv[1],JSON.stringify({MCP_TOKEN:process.env.MCP_TOKEN,WORKER_TOKEN:process.env.WORKER_TOKEN}))' "$secret_file"
+          node -e 'const fs=require("node:fs");fs.writeFileSync(process.argv[1],JSON.stringify({OAUTH_OWNER_SECRET:process.env.OAUTH_OWNER_SECRET,WORKER_TOKEN:process.env.WORKER_TOKEN}))' "$secret_file"
           npx wrangler d1 migrations apply novela-ai-db --remote
           npx wrangler deploy --secrets-file "$secret_file"
-      - name: Verify public health, authenticated queue and MCP tools
+      - name: Verify public health, OAuth discovery and authenticated queue
         env:
-          MCP_TOKEN: ${{ secrets.MCP_TOKEN }}
+          OAUTH_OWNER_SECRET: ${{ secrets.OAUTH_OWNER_SECRET }}
           WORKER_TOKEN: ${{ secrets.WORKER_TOKEN }}
         run: |
           set -euo pipefail
@@ -58,12 +58,41 @@ jobs:
               const health = await fetch(url+"/health",{signal:AbortSignal.timeout(10000)});
               const anonymous = await fetch(url+"/worker/jobs",{signal:AbortSignal.timeout(10000)});
               const worker = await fetch(url+"/worker/jobs", {headers:{Authorization:"Bearer "+process.env.WORKER_TOKEN},signal:AbortSignal.timeout(10000)});
-              const tools = await fetch(url+"/mcp",{method:"POST",headers:{Authorization:"Bearer "+process.env.MCP_TOKEN,Accept:"application/json, text/event-stream","Content-Type":"application/json"},body:JSON.stringify({jsonrpc:"2.0",id:1,method:"tools/list",params:{}}),signal:AbortSignal.timeout(10000)});
-              const wrongToken = await fetch(url+"/mcp",{method:"POST",headers:{Authorization:"Bearer "+process.env.WORKER_TOKEN,Accept:"application/json, text/event-stream","Content-Type":"application/json"},body:JSON.stringify({jsonrpc:"2.0",id:2,method:"tools/list",params:{}}),signal:AbortSignal.timeout(10000)});
-              if(health.ok && (await health.json()).status==="ok" && anonymous.status===401 && worker.ok && Array.isArray((await worker.json()).jobs) && wrongToken.status===401 && tools.ok && (await tools.json()).result?.tools?.length===3){
-                console.log("Health, access control, and authenticated queue verified.");
-                process.exit(0);
+              const mcp = url+"/mcp";
+              const headers = {Accept:"application/json, text/event-stream","Content-Type":"application/json"};
+              const rpc = JSON.stringify({jsonrpc:"2.0",id:1,method:"tools/list",params:{}});
+              const rejected = await fetch(mcp,{method:"POST",headers,body:rpc});
+              const wrongToken = await fetch(mcp,{method:"POST",headers:{...headers,Authorization:"Bearer "+process.env.WORKER_TOKEN},body:rpc});
+              const metadata = await fetch(url+"/.well-known/oauth-protected-resource/mcp");
+              const discovery = await fetch(url+"/.well-known/oauth-authorization-server");
+              if(!(health.ok && (await health.json()).status==="ok" && anonymous.status===401 && worker.ok && Array.isArray((await worker.json()).jobs) && wrongToken.status===401 && rejected.status===401 && rejected.headers.get("WWW-Authenticate")?.includes("resource_metadata") && metadata.ok && (await metadata.json()).resource===mcp && discovery.ok && (await discovery.json()).code_challenge_methods_supported.includes("S256")))throw Error("Discovery failed");
+              // Exercise the real OAuth flow without submitting a story or touching the production queue.
+              const redirect = "https://chatgpt.com/connector_platform_oauth_redirect";
+              const reg = await fetch(url+"/oauth/register",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({redirect_uris:[redirect],token_endpoint_auth_method:"none",grant_types:["authorization_code","refresh_token"]})});
+              if(reg.status!==201)throw Error("Registration failed");
+              const client = await reg.json();
+              const verifier = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url");
+              const challenge = Buffer.from(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(verifier))).toString("base64url");
+              const params = {client_id:client.client_id,redirect_uri:redirect,response_type:"code",code_challenge:challenge,code_challenge_method:"S256",resource:mcp,scope:"novela:stories",state:"deploy-smoke"};
+              const post = (path,data,manual=false)=>fetch(url+path,{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},body:new URLSearchParams(data),redirect:manual?"manual":"follow"});
+              const consent = await post("/oauth/authorize",{...params,decision:"allow",owner_secret:process.env.OAUTH_OWNER_SECRET},true);
+              if(consent.status!==303)throw Error("Consent failed");
+              const callback = new URL(consent.headers.get("Location"));
+              if(callback.origin+callback.pathname!==redirect || callback.searchParams.get("state")!==params.state)throw Error("Callback mismatch");
+              const issued = await post("/oauth/token",{grant_type:"authorization_code",client_id:client.client_id,code:callback.searchParams.get("code"),redirect_uri:redirect,code_verifier:verifier,resource:mcp});
+              if(!issued.ok)throw Error("Code exchange failed");
+              const tokens=await issued.json();
+              try {
+                const tools=await fetch(mcp,{method:"POST",headers:{...headers,Authorization:"Bearer "+tokens.access_token},body:rpc});
+                if(!tools.ok || (await tools.json()).result?.tools?.length!==3)throw Error("Authenticated MCP tools failed");
+              } finally {
+                const revoked=await post("/oauth/revoke",{client_id:client.client_id,token:tokens.refresh_token});
+                if(!revoked.ok)throw Error("Revocation failed");
               }
+              const after=await fetch(mcp,{method:"POST",headers:{...headers,Authorization:"Bearer "+tokens.access_token},body:rpc});
+              if(after.status!==401)throw Error("Revocation not enforced");
+              console.log("Health, OAuth PKCE exchange, MCP tools, revocation and worker queue verified.");
+              process.exit(0);
             } catch {}
             await new Promise(resolve=>setTimeout(resolve,5000));
           }

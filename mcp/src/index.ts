@@ -3,7 +3,8 @@ import {WebStandardStreamableHTTPServerTransport} from "@modelcontextprotocol/sd
 import {z} from "zod";
 import Ajv from "ajv";
 import schema from "../schema/story.json";
-interface Env {DB:D1Database; MCP_TOKEN:string; WORKER_TOKEN:string}
+import {oauthRoute,oauthAuthorized,oauthChallenge,type OAuthEnv} from "./oauth";
+interface Env extends OAuthEnv {WORKER_TOKEN:string}
 const validate=new Ajv({allErrors:true,strict:false}).compile(schema);
 const json=(body:unknown,status=200)=>Response.json(body,{status,headers:{"Cache-Control":"no-store"}});
 async function authorized(req:Request,secret:string|undefined){
@@ -39,8 +40,9 @@ function server(env:Env){
 export default {async fetch(req:Request,env:Env):Promise<Response>{
  const path=new URL(req.url).pathname;
  if(path==="/health"&&req.method==="GET")return json({status:"ok",version:"0.1.0"});
+ const oauth=await oauthRoute(req,env);if(oauth)return oauth;
  if(path==="/mcp"){
-  if(!await authorized(req,env.MCP_TOKEN))return json({error:"Unauthorized"},401);
+  if(!await oauthAuthorized(req,env))return oauthChallenge(env);
   const s=server(env);
   const transport=new WebStandardStreamableHTTPServerTransport({sessionIdGenerator:undefined,enableJsonResponse:true});
   await s.connect(transport);

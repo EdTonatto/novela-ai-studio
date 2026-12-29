@@ -132,11 +132,11 @@ cd frontend && npm ci && npm run dev
 1. Na Cloudflare, crie um D1 novo: `novela-ai-db`.
 2. Em `mcp/wrangler.toml` substitua o placeholder pelo ID D1.
 3. Em `mcp/`, execute `npm ci`, `npx wrangler login` e `npx wrangler d1 migrations apply novela-ai-db --remote`.
-4. Crie dois segredos diferentes, aleatórios e de pelo menos 32 caracteres. Use `npx wrangler secret put MCP_TOKEN` e `npx wrangler secret put WORKER_TOKEN`. Não coloque segredos em arquivos versionados ou chat.
+4. Crie dois segredos diferentes, aleatórios e de pelo menos 32 caracteres. Use `npx wrangler secret put OAUTH_OWNER_SECRET` e `npx wrangler secret put WORKER_TOKEN`. Não coloque segredos em arquivos versionados ou chat.
 5. `npm run deploy`. Configure no computador as variáveis de ambiente:
    - `NOVELA_REMOTE_URL=https://<worker>.<subdominio>.workers.dev` (sem /mcp).
    - `NOVELA_WORKER_TOKEN` (segredo exclusivo do consumidor).
-6. O cliente MCP pode acessar `https://<worker>.<subdominio>.workers.dev/mcp` usando Authorization Bearer com MCP_TOKEN. A autenticação atual é por token estático, não OAuth; a conexão direta ao ChatGPT depende de suporte a essa autenticação ou de implementação posterior de OAuth. Não compartilhe o token com o backend web.
+6. No ChatGPT, cadastre a URL HTTPS terminada em `/mcp` com autenticação OAuth. O servidor anuncia automaticamente os endpoints, aceita registro dinâmico de clientes e PKCE S256. Na página de consentimento, informe sua chave privada `OAUTH_OWNER_SECRET` (não o WORKER_TOKEN). O antigo MCP_TOKEN não é mais aceito para acessar /mcp.
 7. Ferramentas MCP: `get_story_schema`, `submit_story` (request_key, story), `get_story_status`. A submissão só importa o roteiro, não dispara serviços pagos. O worker local consulta a fila; o painel permite sincronizar manualmente.
 
 Ambiente de testes local: `cd mcp; cp .dev.vars.example .dev.vars` (troque os segredos); `npx wrangler d1 migrations apply novela-ai-db --local`; `npm run dev`. Use `NOVELA_REMOTE_URL=http://127.0.0.1:8787`. Configure um ID D1 válido no TOML antes de rodar Wrangler. Nunca publique o arquivo .dev.vars.
@@ -196,4 +196,13 @@ A API é local e deve permanecer em loopback; não é um servidor de uso públic
 ### Deploy do MCP — conta Cloudflare do projeto
 O D1 `novela-ai-db` fornecido pelo proprietário está vinculado em `mcp/wrangler.toml`. Endpoint esperado do Worker: `https://novela-ai-mcp.edtonatto.workers.dev` (Studio: URL base sem caminho; cliente MCP: `/mcp`).
 
-O workflow manual **Deploy Novela MCP** aplica migrações, publica e verifica a fila autenticada. Configure os seguintes **repository secrets** no GitHub, sem expor valores: `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` (com permissões Workers Scripts Write e D1 Write na conta correta), `MCP_TOKEN` e `WORKER_TOKEN` (segredos diferentes e aleatórios, mínimo 32 caracteres). Execute o workflow na main em Actions. Não reutilize tokens de outros projetos. Nenhum roteiro é criado pelo smoke de deploy. O MCP ainda usa autenticação Bearer estática; o Studio usa exclusivamente WORKER_TOKEN e o cliente MCP exclusivamente MCP_TOKEN. Se o cliente ChatGPT exigir OAuth, será necessário configurar um fluxo compatível antes de conectar.
+O workflow manual **Deploy Novela MCP** aplica migrações, publica e verifica a fila autenticada. Configure os seguintes **repository secrets** no GitHub, sem expor valores: `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` (com permissões Workers Scripts Write e D1 Write na conta correta), `OAUTH_OWNER_SECRET` e `WORKER_TOKEN` (segredos diferentes e aleatórios, mínimo 32 caracteres, idealmente 64). Execute o workflow na main em Actions. Não reutilize tokens de outros projetos. Nenhum roteiro é criado pelo smoke de deploy. O Studio continua usando exclusivamente WORKER_TOKEN; nenhuma nova instalação do Studio é necessária. O MCP usa access tokens OAuth de 1 hora e refresh tokens rotativos de 30 dias. A troca da chave OAUTH_OWNER_SECRET invalida concessões antigas. O antigo MCP_TOKEN não é aceito na rota MCP.
+
+#### Conectar ao ChatGPT
+1. Crie o repository secret `OAUTH_OWNER_SECRET` no GitHub. Use uma chave aleatória privativa de 32+ caracteres e guarde-a fora do chat (preferencialmente 64 caracteres).
+2. Execute **Deploy Novela MCP** na main. O workflow aplica a migração 0002 e publica a configuração. Confirme o sucesso.
+3. Em ChatGPT Web, Configurações → Apps → configurações avançadas → modo desenvolvedor → criar app, nome Novela AI MCP, URL `https://novela-ai-mcp.edtonatto.workers.dev/mcp`, OAuth. Deixe identificador e segredo de cliente em branco se a interface permitir registro dinâmico.
+4. Ao abrir a página de autorização do Worker, confirme o domínio e insira exclusivamente a OAUTH_OWNER_SECRET; clique Autorizar ChatGPT. O callback deve corresponder ao URI registrado (somente os caminhos ChatGPT de produção são aceitos).
+5. Teste `get_story_schema` antes de enviar um roteiro. Para revogar todas as autorizações, renove OAUTH_OWNER_SECRET e execute o deploy novamente. Não compartilhe a chave de dono com outros serviços.
+
+OAuth é limitado a um único proprietário e ao recurso /mcp; não é um sistema multiusuário. As credenciais OAuth são armazenadas como hashes no D1. A descoberta e os endpoints públicos não dão acesso aos roteiros sem autorização.
