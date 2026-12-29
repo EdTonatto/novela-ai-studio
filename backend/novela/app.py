@@ -86,17 +86,22 @@ def make_app(db_path=None, voice_provider=None):
     app.state.publishing=publishing
     app.include_router(publishing_router(publishing))
     app.include_router(setup_router(setup))
-    app.add_middleware(TrustedHostMiddleware,allowed_hosts=["localhost","127.0.0.1","testserver"])
     app.add_middleware(CORSMiddleware,allow_origins=ORIGINS,allow_methods=["GET","POST","PUT"],allow_headers=["Content-Type","X-Novela-Client","X-Novela-Session"])
     @app.middleware("http")
     async def local_guard(request:Request,call_next):
         origin=request.headers.get("origin")
         if origin and origin not in ORIGINS: return JSONResponse({"detail":"Origem não autorizada"},403)
+        # Browser CORS preflight carries header names, not session credentials.
+        # Only approved origins reach CORSMiddleware, which validates the method and headers.
+        if request.method=="OPTIONS" and origin in ORIGINS and request.headers.get("access-control-request-method"):
+            return await call_next(request)
         if desktop_session and (request.method in ("POST","PUT","DELETE","PATCH") or request.url.path.startswith("/api/setup") or request.url.path=="/api/health") and not secrets.compare_digest(request.headers.get("x-novela-session","").encode(),desktop_session.encode()):
             return JSONResponse({"detail":"Sessão desktop inválida"},403)
         if request.method in ("POST","PUT","DELETE","PATCH") and request.headers.get("x-novela-client")!="studio":
             return JSONResponse({"detail":"Cabeçalho X-Novela-Client obrigatório"},403)
         return await call_next(request)
+    # Keep host validation outermost, including requests answered directly by CORS.
+    app.add_middleware(TrustedHostMiddleware,allowed_hosts=["localhost","127.0.0.1","testserver"])
     @app.get("/api/health")
     def health():
         return {"status":"ok","version":"0.11.0","mode":"hybrid","remote_configured":bool(os.getenv("NOVELA_REMOTE_URL") and os.getenv("NOVELA_WORKER_TOKEN")),"tools":{"blender":bool(shutil.which("blender")),"ffmpeg":bool(shutil.which("ffmpeg"))},"voice_providers":["heygen_turbo","heygen_instant"],"voice_status":"configured" if voice.provider.configured else "not_configured"}

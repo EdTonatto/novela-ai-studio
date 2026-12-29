@@ -26,6 +26,28 @@ class SetupTests(unittest.TestCase):
                 self.assertEqual(json.loads((root/"desktop-settings.json").read_text())["blender_dir"],str(tools.resolve()))
                 self.assertEqual(c.post("/api/projects",json={"title":"x"},headers=headers).status_code,201)
             finally:c.close()
+    def test_desktop_webview_cors_preflight_requires_no_session_but_actual_requests_do(self):
+        with tempfile.TemporaryDirectory() as tmp,patch.dict(os.environ,{"NOVELA_DESKTOP_SESSION":"test-session","NOVELA_REMOTE_URL":"","NOVELA_WORKER_TOKEN":""}):
+            with TestClient(make_app(Path(tmp)/"studio.sqlite3")) as c:
+                for origin in ("http://tauri.localhost","https://tauri.localhost","tauri://localhost","http://127.0.0.1:5173"):
+                    with self.subTest(origin=origin):
+                        preflight={"Origin":origin,"Access-Control-Request-Method":"GET","Access-Control-Request-Headers":"content-type,x-novela-client,x-novela-session"}
+                        r=c.options("/api/health",headers=preflight)
+                        self.assertEqual(r.status_code,200,r.text)
+                        self.assertEqual(r.headers["access-control-allow-origin"],origin)
+                        self.assertIn("x-novela-session",r.headers["access-control-allow-headers"].lower())
+                        self.assertEqual(c.get("/api/health",headers={"Origin":origin}).status_code,403)
+                        self.assertEqual(c.get("/api/health",headers={"Origin":origin,"X-Novela-Session":"wrong"}).status_code,403)
+                        actual={"Origin":origin,"X-Novela-Session":"test-session",**H}
+                        self.assertEqual(c.get("/api/health",headers=actual).status_code,200)
+                        self.assertEqual(c.options("/api/setup",headers={**preflight,"Access-Control-Request-Method":"PUT"}).status_code,200)
+                        self.assertEqual(c.put("/api/setup",headers={"Origin":origin,**H},json={}).status_code,403)
+                        self.assertEqual(c.put("/api/setup",headers=actual,json={}).status_code,200)
+                self.assertEqual(c.options("/api/health",headers={**preflight,"Origin":"https://evil.example"}).status_code,403)
+                self.assertEqual(c.options("/api/health",headers={**preflight,"Access-Control-Request-Method":"TRACE"}).status_code,400)
+                self.assertEqual(c.options("/api/health",headers={**preflight,"Access-Control-Request-Headers":"x-unknown"}).status_code,400)
+                self.assertEqual(c.options("/api/health",headers={**preflight,"Host":"evil.example"}).status_code,400)
+                self.assertEqual(c.options("/api/health",headers={"Origin":origin}).status_code,403)
     def test_development_cannot_store_secrets(self):
         with tempfile.TemporaryDirectory() as tmp,patch.dict(os.environ,{"NOVELA_DESKTOP_SESSION":""}):
             c=TestClient(make_app(Path(tmp)/"studio.sqlite3"),headers=H)

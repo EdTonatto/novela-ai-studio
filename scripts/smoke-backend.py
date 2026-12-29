@@ -28,6 +28,17 @@ def main():
                     except (OSError,urllib.error.URLError):time.sleep(.5)
                 else:raise RuntimeError("Sidecar não respondeu.")
                 assert health["status"]=="ok" and health["version"]=="0.11.0"
+                # WebView2 sends this preflight before its authenticated health GET.
+                origin="http://tauri.localhost"
+                headers={"Origin":origin,"Access-Control-Request-Method":"GET","Access-Control-Request-Headers":"content-type,x-novela-client,x-novela-session"}
+                with urllib.request.urlopen(urllib.request.Request(base+"/api/health",headers=headers,method="OPTIONS"),timeout=5) as response:
+                    assert response.status==200 and response.headers.get("Access-Control-Allow-Origin")==origin
+                    assert "x-novela-session" in response.headers.get("Access-Control-Allow-Headers","").lower()
+                headers={"Origin":origin,"Content-Type":"application/json","X-Novela-Client":"studio","X-Novela-Session":token}
+                with urllib.request.urlopen(urllib.request.Request(base+"/api/health",headers=headers),timeout=5) as response:
+                    assert response.headers.get("Access-Control-Allow-Origin")==origin and json.load(response)["status"]=="ok"
+                try:urllib.request.urlopen(urllib.request.Request(base+"/api/health",headers={"Origin":origin}),timeout=5);raise AssertionError("WebView sem sessão foi aceita.")
+                except urllib.error.HTTPError as e:assert e.code==403
                 try:request(base,"/api/setup");raise AssertionError("Sessão ausente foi aceita.")
                 except urllib.error.HTTPError as e:assert e.code==403
                 setup=request(base,"/api/setup",token);assert setup["managed"]
