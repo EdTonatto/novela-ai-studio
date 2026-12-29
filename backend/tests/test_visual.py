@@ -57,7 +57,7 @@ class VisualTests(unittest.TestCase):
             self.assertEqual(self.client.post(self.path+"/jobs",json={"plan_id":p["plan_id"],"scene_id":"s01"}).status_code,503)
     def test_job_scope_and_guard(self):
         p=self.plan()
-        with patch("novela.visual.VisualService.run"):
+        with patch("novela.visual.shutil.which", return_value="blender"), patch("novela.visual.VisualService.run"):
             j=self.client.post(self.path+"/jobs",json={"plan_id":p["plan_id"],"scene_id":"s01"});self.assertEqual(j.status_code,202)
             jid=j.json()["id"];self.assertEqual(self.client.get(self.path+"/jobs/"+jid).json()["status"],"queued")
             self.assertEqual(self.client.post(self.path+"/jobs",json={"plan_id":p["plan_id"],"scene_id":"s01"}).status_code,409)
