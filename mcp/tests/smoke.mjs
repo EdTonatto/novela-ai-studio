@@ -12,7 +12,7 @@ assert.equal((await request("/mcp",{token:env.WORKER_TOKEN,body:{jsonrpc:"2.0",i
 const base=env.OAUTH_ISSUER;
 const resource=base+"/mcp";
 const fetchRaw=(path,options={})=>worker.fetch(new Request(base+path,options),env);
-const postForm=(path,fields)=>fetchRaw(path,{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},body:new URLSearchParams(fields)});
+const postForm=(path,fields,headers={})=>fetchRaw(path,{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded",...headers},body:new URLSearchParams(fields)});
 const register=(data)=>fetchRaw("/oauth/register",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)});
 const unauth=await request("/mcp");
 assert.equal(unauth.status,401);
@@ -26,11 +26,14 @@ const r=await register({redirect_uris:[redirect],token_endpoint_auth_method:"non
 assert.equal(r.status,201,await r.clone().text());const client=await r.json();
 const verifier="v".repeat(56),challenge=Buffer.from(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(verifier))).toString("base64url");
 const auth={client_id:client.client_id,redirect_uri:redirect,response_type:"code",code_challenge:challenge,code_challenge_method:"S256",state:"test-state",resource,scope:"novela:stories"};
-const authorize=await fetchRaw("/oauth/authorize?"+new URLSearchParams(auth));assert.equal(authorize.status,200);assert.ok((await authorize.text()).includes("Autorizar ChatGPT"));
+const authorize=await fetchRaw("/oauth/authorize?"+new URLSearchParams(auth));assert.equal(authorize.status,200);assert.equal(authorize.headers.get("Referrer-Policy"),"same-origin");assert.ok((await authorize.text()).includes("Autorizar ChatGPT"));
 assert.equal((await fetchRaw("/oauth/authorize?"+new URLSearchParams({...auth,redirect_uri:"https://chatgpt.com/connector/oauth/different"}))).status,400);
 assert.equal((await postForm("/oauth/authorize",{...auth,decision:"allow",owner_secret:env.WORKER_TOKEN})).status,403);
 assert.equal((await postForm("/oauth/authorize",{...auth,decision:"allow",owner_secret:env.OAUTH_OWNER_SECRET,resource:"https://evil.invalid/mcp"})).status,400);
-const decision=await postForm("/oauth/authorize",{...auth,decision:"allow",owner_secret:env.OAUTH_OWNER_SECRET});assert.equal(decision.status,303);
+assert.equal((await postForm("/oauth/authorize",{...auth,decision:"allow",owner_secret:env.OAUTH_OWNER_SECRET},{Origin:"null","Sec-Fetch-Site":"cross-site"})).status,403);
+assert.equal((await postForm("/oauth/authorize",{...auth,decision:"allow",owner_secret:env.OAUTH_OWNER_SECRET},{Origin:"https://evil.invalid","Sec-Fetch-Site":"same-origin"})).status,403);
+assert.equal((await postForm("/oauth/authorize",{...auth,decision:"allow",owner_secret:env.OAUTH_OWNER_SECRET},{Origin:"null"})).status,403);
+const decision=await postForm("/oauth/authorize",{...auth,decision:"allow",owner_secret:env.OAUTH_OWNER_SECRET},{Origin:"null","Sec-Fetch-Site":"same-origin"});assert.equal(decision.status,303);
 const location=new URL(decision.headers.get("Location"));assert.equal(location.searchParams.get("state"),auth.state);
 const code=location.searchParams.get("code");
 const grant={grant_type:"authorization_code",client_id:client.client_id,code,redirect_uri:redirect,code_verifier:verifier,resource};
