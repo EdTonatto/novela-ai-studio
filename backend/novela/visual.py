@@ -29,6 +29,18 @@ COLOR_RE = r"^#[0-9A-Fa-f]{6}$"
 VERSION = "visual-3.0"
 UUID_RE=r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
 
+def blender_failure(log_path,code):
+    """Return a concise error from Blender's own log, avoiding giant progress lines."""
+    try:
+        with log_path.open("rb") as f:
+            f.seek(max(0,log_path.stat().st_size-16384))
+            lines=f.read().decode("utf-8",errors="replace").splitlines()
+        for line in reversed(lines):
+            if re.match(r"^(?:[A-Za-z_][A-Za-z0-9_.]*(?:Error|Exception):|Error:|Fatal Python error:)",line.strip()):
+                return f"Blender (saída {code}): {line.strip()[:230]}"
+    except OSError:pass
+    return f"Blender terminou com erro (saída {code}); consulte o log."
+
 class Profile(BaseModel):
     model_config = ConfigDict(extra="forbid")
     body: Literal["child","adult"] = "child"
@@ -274,7 +286,7 @@ class VisualService:
                     self.proc=subprocess.Popen(cmd,stdout=log,stderr=subprocess.STDOUT,cwd=root)
                 code=self.proc.wait()
                 if self.cancel:raise RuntimeError("cancelled")
-                if code:raise RuntimeError("Blender terminou com erro; consulte o log.")
+                if code:raise RuntimeError(blender_failure(root/"render.log",code))
                 if body.kind=="movie":
                     concat=root/"concat.txt"
                     if not concat.exists():raise RuntimeError("Blender não produziu a lista de cenas.")

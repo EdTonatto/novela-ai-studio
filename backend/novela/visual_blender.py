@@ -526,8 +526,10 @@ def rule_effect(scene,kind,stage,fps,rigs):
 
 
 def configure(scene,plan,quality):
-    scene.render.engine="BLENDER_EEVEE_NEXT";scene.render.resolution_x,scene.render.resolution_y={"draft":(360,640),"standard":(720,1280),"full":(1080,1920)}[quality]
+    scene.render.engine="BLENDER_EEVEE" if bpy.app.version >= (5,0,0) else "BLENDER_EEVEE_NEXT"
+    scene.render.resolution_x,scene.render.resolution_y={"draft":(360,640),"standard":(720,1280),"full":(1080,1920)}[quality]
     scene.render.resolution_percentage=100;scene.render.fps=plan["fps"];scene.render.fps_base=1
+    if hasattr(scene.render.image_settings,"media_type"):scene.render.image_settings.media_type="IMAGE"
     scene.render.image_settings.file_format="PNG";scene.render.film_transparent=False
     scene.view_settings.view_transform="AgX"
     if hasattr(scene,"eevee") and hasattr(scene.eevee,"taa_render_samples"):scene.eevee.taa_render_samples=16 if quality=="draft" else 32
@@ -561,8 +563,12 @@ def build_scene(plan,s,quality):
     scene.camera=cams[0];scene.frame_set(first)
     return scene
 
-def video(scene,path):
+def configure_video(scene):
+    if hasattr(scene.render.image_settings,"media_type"):scene.render.image_settings.media_type="VIDEO"
     scene.render.image_settings.file_format="FFMPEG";scene.render.ffmpeg.format="MPEG4";scene.render.ffmpeg.codec="H264";scene.render.ffmpeg.constant_rate_factor="MEDIUM";scene.render.ffmpeg.audio_codec="NONE"
+
+def video(scene,path):
+    configure_video(scene)
     scene.render.filepath=str(path);scene.render.use_file_extension=True
     bpy.context.window.scene=scene;bpy.ops.render.render(animation=True,scene=scene.name)
     matches=list(path.parent.glob(path.name+"*.mp4"))
