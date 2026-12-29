@@ -22,6 +22,19 @@ def shots(scene,fps,protagonist):
     """Contiguous inclusive frame ranges; dialogue and story beats drive framing."""
     d=scene["direction"];cast=d["cast"];a,b=scene["frame_start"],scene["frame_end"];stage=scene["stage"]
     focus=protagonist if protagonist in cast else (cast[0] if cast else None)
+    directed=(d.get("cinematic") or {}).get("shots",[])
+    if directed:
+        if len(directed)>b-a+1:raise ValueError("More shots than video frames")
+        total=sum(q["weight"] for q in directed);pos=a;weight=0;out=[]
+        for i,q in enumerate(directed):
+            weight+=q["weight"]
+            stop=min(b+1-(len(directed)-i-1),max(pos+1,a+round((b-a+1)*weight/total)))
+            mode=q["camera"]
+            if mode=="detail" and not (d["props"] or d.get("custom_props")):mode="close"
+            out.append({**q,"start_frame":pos,"end_frame":stop-1,"mode":mode,"focus":q["focus"] or focus,
+                        "angle":q["angle"]/45,"final_light":stage=="ending" and i==len(directed)-1 and d.get("end_face_light",True)})
+            pos=stop
+        return out
     if d.get("focus") in cast:focus=d["focus"]
     # A manual camera remains selected; automatic cuts honor a selectable maximum duration.
     max_frames=max(1,round(d.get("shot_seconds",4.5)*fps));minimum=max(1,round(.9*fps))

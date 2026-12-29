@@ -614,6 +614,17 @@
           "title": "Props",
           "type": "array"
         },
+        "cinematic": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CinematicDirection"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "music": {
           "default": "neutral",
           "enum": [
@@ -691,6 +702,227 @@
         "cast"
       ],
       "title": "SceneDirection",
+      "type": "object"
+    },
+    "ActorBeat": {
+      "additionalProperties": false,
+      "properties": {
+        "character_id": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Character Id",
+          "type": "string"
+        },
+        "action": {
+          "default": "idle",
+          "enum": [
+            "idle",
+            "talk",
+            "wave",
+            "walk",
+            "run",
+            "sad",
+            "cry",
+            "celebrate",
+            "hug",
+            "play",
+            "give",
+            "pick_up",
+            "react",
+            "kneel"
+          ],
+          "title": "Action",
+          "type": "string"
+        },
+        "emotion": {
+          "default": "neutral",
+          "enum": [
+            "neutral",
+            "happy",
+            "sad",
+            "worried",
+            "surprised",
+            "determined",
+            "angry",
+            "tender"
+          ],
+          "title": "Emotion",
+          "type": "string"
+        },
+        "x": {
+          "default": 0,
+          "maximum": 4,
+          "minimum": -4,
+          "title": "X",
+          "type": "number"
+        },
+        "y": {
+          "default": 0,
+          "maximum": 3,
+          "minimum": -3,
+          "title": "Y",
+          "type": "number"
+        },
+        "end_x": {
+          "anyOf": [
+            {
+              "maximum": 4,
+              "minimum": -4,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "End X"
+        },
+        "end_y": {
+          "anyOf": [
+            {
+              "maximum": 3,
+              "minimum": -3,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "End Y"
+        },
+        "look_at": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Look At"
+        },
+        "energy": {
+          "default": 1,
+          "maximum": 1.5,
+          "minimum": 0.2,
+          "title": "Energy",
+          "type": "number"
+        }
+      },
+      "required": [
+        "character_id"
+      ],
+      "title": "ActorBeat",
+      "type": "object"
+    },
+    "DirectedShot": {
+      "additionalProperties": false,
+      "properties": {
+        "weight": {
+          "default": 1,
+          "exclusiveMinimum": 0,
+          "maximum": 20,
+          "title": "Weight",
+          "type": "number"
+        },
+        "camera": {
+          "default": "medium",
+          "enum": [
+            "wide",
+            "medium",
+            "close",
+            "detail",
+            "over_shoulder",
+            "two_shot"
+          ],
+          "title": "Camera",
+          "type": "string"
+        },
+        "focus": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Focus"
+        },
+        "motion": {
+          "default": "static",
+          "enum": [
+            "static",
+            "push",
+            "pull",
+            "track",
+            "orbit"
+          ],
+          "title": "Motion",
+          "type": "string"
+        },
+        "angle": {
+          "default": 25,
+          "maximum": 65,
+          "minimum": -65,
+          "title": "Angle",
+          "type": "number"
+        },
+        "actors": {
+          "items": {
+            "$ref": "#/$defs/ActorBeat"
+          },
+          "maxItems": 4,
+          "title": "Actors",
+          "type": "array"
+        },
+        "ai_prompt": {
+          "default": "",
+          "description": "Optional AI image-to-video motion prompt. Nonempty marks a shot for hybrid generation; use only for short non-dialogue shots (<=5 seconds after timing).",
+          "maxLength": 1800,
+          "title": "Ai Prompt",
+          "type": "string"
+        },
+        "note": {
+          "default": "",
+          "maxLength": 1000,
+          "title": "Note",
+          "type": "string"
+        }
+      },
+      "title": "DirectedShot",
+      "type": "object"
+    },
+    "CinematicDirection": {
+      "additionalProperties": false,
+      "properties": {
+        "shots": {
+          "items": {
+            "$ref": "#/$defs/DirectedShot"
+          },
+          "maxItems": 20,
+          "title": "Shots",
+          "type": "array"
+        },
+        "setting_detail": {
+          "default": "",
+          "maxLength": 1200,
+          "title": "Setting Detail",
+          "type": "string"
+        },
+        "emotional_intent": {
+          "default": "",
+          "maxLength": 500,
+          "title": "Emotional Intent",
+          "type": "string"
+        }
+      },
+      "title": "CinematicDirection",
       "type": "object"
     }
   },

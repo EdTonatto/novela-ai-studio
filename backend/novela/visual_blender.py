@@ -231,6 +231,10 @@ def pose(r,frame,t,phase,action,energy,idx,count):
     elif action in ("celebrate","play"):
         arms[0].rotation_euler.z=(1.9+.25*s if action=="celebrate" else 1.0+.35*s);arms[1].rotation_euler.z=(-1.9-.25*s if action=="celebrate" else -1.0+.35*c)
         root.location.z=.10*(1-c)*weight;head.rotation_euler.y=.11*s
+    elif action=="kneel":
+        w=smooth(t*4);root.location.z=-.35*w
+        for i,l in enumerate(legs):l.rotation_euler.x=-.55*w;knees[i].rotation_euler.x=1.05*w
+        torso.rotation_euler.x=.15*w
     elif action=="hug" and count>=2 and idx<2:
         # Turn the first two toward each other, approach, embrace, stay in contact.
         side=1 if idx==0 else -1;approach=smooth(t*3)*(1-.85*smooth((t-.72)/.28))
@@ -270,15 +274,43 @@ def animate(r,s,fps,cid,idx,count):
     perf=s.get("performance",{}).get(cid,{})
     energy=perf.get("energy",1);action=r["action"];freq=2.4 if action=="run" else 1.65 if action=="walk" else .9
     dialogue=[l for l in s.get("lines",[]) if l["kind"]=="dialogue"]
-    for f in sorted(set([*range(start,end+1,step),end])):
+    directed=[q for q in s.get("shots",[]) if "actors" in q]
+    actor_map=lambda q:{a["character_id"]:a for a in q.get("actors",[])}
+    original=r["base"]
+    frames={q["start_frame"] for q in directed}|{q["end_frame"] for q in directed}
+    for f in sorted(set([*range(start,end+1,step),end])|frames):
         speaker=next((l["character_id"] for l in dialogue if l["start_ms"]<=round((f-1)*1000/fps)<l["end_ms"]),None)
         current="idle" if action=="talk" and dialogue and speaker!=cid else action
-        pose(r,f,(f-start)/max(1,end-start),(f-start)/fps*2*PI*freq,current,energy,idx,count)
-        if current=="idle" and speaker and speaker!=cid:
+        q=next((q for q in directed if q["start_frame"]<=f<=q["end_frame"]),None)
+        a=actor_map(q).get(cid) if q else None
+        if a:
+            t=(f-q["start_frame"])/max(1,q["end_frame"]-q["start_frame"]);w=smooth(t)
+            x,y=a["x"],a["y"]
+            x+=(a["end_x"]-x)*w if a.get("end_x") is not None else 0
+            y+=(a["end_y"]-y)*w if a.get("end_y") is not None else 0
+            r["base"]=(x,y,0);current=a["action"];energy=a["energy"]
+            pose(r,f,t,(f-q["start_frame"])/fps*2*PI*(2.4 if current=="run" else 1.65 if current=="walk" else .9),current,energy,idx,count)
+            # Explicit blocking replaces procedural travel, preserving gait bob.
+            r["root"].location.x=x;r["root"].location.y=y
+            target=actor_map(q).get(a.get("look_at"))
+            if target:
+                tx=target["x"]+(target["end_x"]-target["x"])*w if target.get("end_x") is not None else target["x"]
+                ty=target["y"]+(target["end_y"]-target["y"])*w if target.get("end_y") is not None else target["y"]
+                if abs(tx-x)+abs(ty-y)>.01:r["root"].rotation_euler.z=math.atan2(tx-x,-(ty-y))
+            r["root"].keyframe_insert(data_path="location",frame=f);r["root"].keyframe_insert(data_path="rotation_euler",frame=f)
+        else:
+            r["base"]=original
+            pose(r,f,(f-start)/max(1,end-start),(f-start)/fps*2*PI*freq,current,energy,idx,count)
+        if not a and current=="idle" and speaker and speaker!=cid:
             target=s["direction"]["cast"].index(speaker) if speaker in s["direction"]["cast"] else idx
             r["head"].rotation_euler.z=.28*(1 if target>idx else -1 if target<idx else 0)
             r["head"].keyframe_insert(data_path="rotation_euler",frame=f)
+    r["base"]=original
     expressions=perf.get("expressions") or [{"frame":start,"emotion":"neutral"}]
+    if directed:
+        expressions=[e for e in expressions if not any(q["start_frame"]<=e["frame"]<=q["end_frame"] and cid in actor_map(q) for q in directed)]
+        expressions+= [{"frame":q["start_frame"],"emotion":actor_map(q)[cid]["emotion"]} for q in directed if cid in actor_map(q)]
+        expressions.sort(key=lambda e:e["frame"])
     for e in expressions:facial(r,e["emotion"],e["frame"])
     # Blinks restore current emotion's eye scale; never move a speaking mouth for narration.
     for f in range(start+fps+idx*4,end-3,max(1,round(fps*3.4))):
@@ -446,28 +478,48 @@ def camera(scene,name,shot,rigs,props,count):
     mode=shot["mode"];f0,f1=shot["start_frame"],shot["end_frame"]
     d=bpy.data.cameras.new(name);o=bpy.data.objects.new(name,d);bpy.context.collection.objects.link(o)
     r=rigs.get(shot.get("focus"));x=r["base"][0] if r else 0;sc=r["scale"] if r else 1
-    distance={"wide":8.6,"medium":6.8,"close":3.1,"detail":2.7}[mode]
+    distance={"wide":8.0,"medium":5.6,"close":3.0,"detail":2.5,"over_shoulder":3.8,"two_shot":5.5}[mode]
     if count>2 and mode=="wide":distance=max(distance,9+count*1.5)
     tx=x if mode=="close" else 0;z=2.15*sc if mode=="close" else 1.50
     if mode=="detail" and props:
         tx,_,z=props[0].location;z=max(.45,z+.45)
     d.lens=46;d.sensor_fit="VERTICAL";d.sensor_height=32
-    if mode=="close":d.dof.use_dof=True;d.dof.focus_distance=distance;d.dof.aperture_fstop=5.6
+    if mode in ("close","detail","over_shoulder"):d.dof.use_dof=True;d.dof.focus_distance=distance;d.dof.aperture_fstop=3.8
     side=shot["angle"];motion=shot["motion"]
     for f,t in ((f0,0),(f1,1)):
         scene.frame_set(f)
         current_x,current_y,current_z=tx,0,z
-        if mode=="close" and r:
+        if mode in ("close","over_shoulder") and r:
             head=r["head"].matrix_world @ Vector((0,0,.35));current_x,current_y,current_z=head
+        if mode=="over_shoulder" and r:
+            other=next((v for v in rigs.values() if v is not r),None)
+            if other:
+                # Lens just behind the listening actor, looking at the focal face.
+                listener=other["root"].matrix_world.translation
+                away=Vector((listener.x-current_x,listener.y-current_y,0))
+                if away.length>.1:
+                    away.normalize()
+                    perpendicular=Vector((-away.y,away.x,0))
+                    loc=Vector((listener.x,listener.y,1.90*other["scale"]))+away*(.65-.15*t)+perpendicular*(.48 if side>=0 else -.48)
+                    o.location=loc;aim(o,(current_x,current_y,current_z));o.keyframe_insert(data_path="location",frame=f);o.keyframe_insert(data_path="rotation_euler",frame=f)
+                    d.dof.focus_distance=(loc-Vector((current_x,current_y,current_z))).length;d.keyframe_insert(data_path="dof.focus_distance",frame=f)
+                    continue
         if mode=="detail" and props:
             pos=props[0].matrix_world.translation;current_x,current_y,current_z=pos.x,pos.y,max(.35,pos.z+.45)
-        side_offset=side*(.34 if mode=="close" else .65);dy=0;dx=0
+        if mode in ("wide","medium","two_shot") and rigs:
+            points=[v["root"].matrix_world.translation for v in rigs.values()]
+            current_x=sum(v.x for v in points)/len(points);current_y=sum(v.y for v in points)/len(points)
+            distance=max(distance,(max(v.x for v in points)-min(v.x for v in points)+1.8)*1.8)
+        side_offset=side*(1.1 if mode=="close" else 2.5 if mode=="over_shoulder" else 1.4);dy=0;dx=0
+        camera_distance=distance
+        if "actors" in shot:
+            rad=math.radians(side*45);side_offset=distance*math.sin(rad);camera_distance=distance*math.cos(rad)
         if motion=="push":dy=.28*t
         elif motion=="pull":dy=-.40*t
         elif motion=="track":dx=side*.45*t
-        elif motion=="orbit":dx=side*.65*(2*t-1)
-        o.location=(current_x+side_offset+dx,current_y-distance+dy,current_z+.16);aim(o,(current_x,current_y,current_z));o.keyframe_insert(data_path="location",frame=f);o.keyframe_insert(data_path="rotation_euler",frame=f)
-        if d.dof.use_dof:d.dof.focus_distance=distance-dy;d.keyframe_insert(data_path="dof.focus_distance",frame=f)
+        elif motion=="orbit":dx=side*1.5*(2*t-1);dy=.35*math.sin(t*PI)
+        o.location=(current_x+side_offset+dx,current_y-camera_distance+dy,current_z+.16);aim(o,(current_x,current_y,current_z));o.keyframe_insert(data_path="location",frame=f);o.keyframe_insert(data_path="rotation_euler",frame=f)
+        if d.dof.use_dof:d.dof.focus_distance=(o.location-Vector((current_x,current_y,current_z))).length;d.keyframe_insert(data_path="dof.focus_distance",frame=f)
     marker=scene.timeline_markers.new(name,frame=f0);marker.camera=o
     if shot.get("final_light") and r:
         light=area("Final face light",(x-.6,-3,3.5),(x,0,z),500,"#FFD8AC",3)
@@ -532,8 +584,13 @@ def configure(scene,plan,quality):
     if hasattr(scene.render.image_settings,"media_type"):scene.render.image_settings.media_type="IMAGE"
     scene.render.image_settings.file_format="PNG";scene.render.film_transparent=False
     scene.view_settings.view_transform="AgX"
-    if hasattr(scene,"eevee") and hasattr(scene.eevee,"taa_render_samples"):scene.eevee.taa_render_samples=16 if quality=="draft" else 32
+    if hasattr(scene,"eevee") and hasattr(scene.eevee,"taa_render_samples"):scene.eevee.taa_render_samples=16 if quality=="draft" else 64 if plan.get("render_mode")!="economy" else 32
     scene.render.image_settings.color_mode="RGB"
+    if plan.get("render_mode") in ("cinematic","hybrid"):
+        # Subtle contrast, not an expensive path-traced render on entry-level GPUs.
+        try:scene.view_settings.look="AgX - Medium High Contrast"
+        except (TypeError,ValueError):pass
+        if hasattr(scene,"eevee") and hasattr(scene.eevee,"use_gtao"):scene.eevee.use_gtao=True
 
 def build_scene(plan,s,quality):
     scene=bpy.data.scenes.new(s["id"]+" · "+s["stage"]);bpy.context.window.scene=scene;configure(scene,plan,quality)
@@ -544,10 +601,23 @@ def build_scene(plan,s,quality):
         imported_model(d["environment_model_id"],(d.get("environment_x",0),d.get("environment_y",2),d.get("environment_z",0)),10*d.get("environment_scale",1),d.get("environment_yaw",0),"environment")
     else:environment(d["location"])
     lighting(scene,d["mood"])
+    if plan.get("render_mode") in ("cinematic","hybrid"):
+        # Add scene-scale practical detail outside the actors' action zone.
+        if d["location"] in ("street","plaza","park","bus_stop"):
+            for x in (-4.1,4.1):
+                cyl("Street lamp",(x,2,1.6),.065,3.2,"#4D5660")
+                sphere("Lamp globe",(x,2,3.25),(.18,.18,.20),"#F9E0B0")
+                box("Planter",(x,1.2,.25),(.75,.75,.5),"#987867",.08)
+                sphere("Shrub",(x,1.2,.62),(.45,.45,.36),"#638E66")
+        elif d["location"] in ("home","room","bedroom","school","hospital","kitchen","shop"):
+            for i in range(3):box("Wall picture frame",(1.2+i*.55,3.02,3.35),(.44,.10,.56),"#806A55",.035)
+            for i in range(3):box("Wall picture",(1.2+i*.55,2.95,3.35),(.34,.04,.46),("#9CB4C0","#D6BD89","#A8C0A0")[i],.015)
     chars={c["id"]:c for c in plan["characters"]};cast=d["cast"];count=len(cast)
     spacing=1.24 if d["action"]=="hug" else 1.48;rigs={}
     for idx,cid in enumerate(cast):
-        x=(idx-(count-1)/2)*spacing;r=character(chars[cid],x,0,d["action"],s["stage"]);rigs[cid]=r
+        x=(idx-(count-1)/2)*spacing
+        y=(.25 if idx%2 else -.25) if plan.get("render_mode") in ("cinematic","hybrid") and count>1 and d["action"]!="hug" else 0
+        r=character(chars[cid],x,y,d["action"],s["stage"]);rigs[cid]=r
         animate(r,s,plan["fps"],cid,idx,count)
     props=[]
     for i,p in enumerate(d["props"]):

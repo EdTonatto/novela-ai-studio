@@ -1,6 +1,7 @@
 """Portable, provider-independent creative direction supplied by the AI director."""
 from typing import Literal
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+from .direction import CinematicDirection
 
 class Strict(BaseModel):
     model_config=ConfigDict(extra="forbid")
@@ -55,6 +56,11 @@ class SceneDirection(Strict):
     rule_effect:Literal["auto","none","coins","clock","glow","barrier"]="auto"
     cast:list[str]=Field(min_length=1,max_length=4)
     props:list[Literal["coin","gift","teddy","lemonade","dog","books","phone","backpack","umbrella","ball","flower","clock","key","heart"]]=Field(default_factory=list,max_length=4)
+    cinematic:CinematicDirection|None=None
+    @model_validator(mode="after")
+    def validate_shots(self):
+        if self.cinematic:self.cinematic.validate_cast(self.cast)
+        return self
     music:Literal["curiosity","comedy","sadness","hope","tension","triumph","happy","neutral","none"]="neutral"
     ambience:Literal["street","park","school","hospital","home","room","rain","neutral","none"]="none"
     effect:Literal["hook","failure","suspense","reveal","victory","steps","door","rain","neutral","none"]="none"

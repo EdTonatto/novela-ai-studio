@@ -23,6 +23,9 @@ class ProductionRequest(BaseModel):
     project_id:uuid.UUID
     revision:int=Field(ge=1)
     quality:Literal["draft","standard","full"]="standard"
+    render_mode:Literal["economy","cinematic","hybrid"]="economy"
+    confirm_ai:bool=False
+    max_ai_shots:int=Field(default=0,ge=0,le=8)
     sound_mode:Literal["adaptive","voice_only"]="adaptive"
     subtitles:Literal["clean","pop","accent"]="pop"
 class Action(BaseModel):
@@ -133,6 +136,10 @@ class ProductionService:
         if not p:raise HTTPException(404,"Projeto não encontrado.")
         if p["revision"]!=req.revision:raise HTTPException(409,"Roteiro alterado; recarregue.")
         if p["issues"]:raise HTTPException(400,"Resolva a estrutura do roteiro antes da produção.")
+        if req.render_mode=="hybrid":
+            from .hybrid import check
+            try:check(self.visual.plan(pid),req.max_ai_shots,req.confirm_ai)
+            except ValueError as e:raise HTTPException(400,str(e))
         jid=str(uuid.uuid4());now=utc()
         with self.store.connect() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -219,12 +226,16 @@ class ProductionService:
         return t,v
     def render(self,j):
         pid=j["project_id"];cfg=json.loads(j["settings"]);self.check_plans(j)
-        # Reuse only a ready movie of the exact plan and requested resolution.
-        found=next((v for v in self.visual.list(pid) if v["kind"]=="movie" and v["quality"]==cfg["quality"] and v["status"]=="ready" and v["plan_id"]==j["visual_plan_id"] and (self.visual.jobdir(v["id"])/"movie.mp4").is_file()),None)
+        if cfg.get("render_mode")=="hybrid" and j["visual_job_id"]:
+            previous=self.visual.get(pid,j["visual_job_id"])
+            if previous["plan_id"]!=j["visual_plan_id"]:
+                raise HTTPException(409,"Direção híbrida mudou após iniciar render. Cancele e autorize uma nova produção para evitar cobranças duplicadas.")
+        # Reuse only a ready movie of the exact plan, resolution and mode.
+        found=next((v for v in self.visual.list(pid) if v["kind"]=="movie" and v["quality"]==cfg["quality"] and v.get("render_mode","economy")==cfg.get("render_mode","economy") and v["status"]=="ready" and v["plan_id"]==j["visual_plan_id"] and (self.visual.jobdir(v["id"])/"movie.mp4").is_file()),None)
         if found:
             self.change(j["id"],status="queued",stage="assembly",visual_job_id=found["id"]);return
         if self.visual.active:return
-        child=self.visual.start(pid,RenderRequest(plan_id=j["visual_plan_id"],kind="movie",quality=cfg["quality"]))
+        child=self.visual.start(pid,RenderRequest(plan_id=j["visual_plan_id"],kind="movie",quality=cfg["quality"],render_mode=cfg.get("render_mode","economy"),confirm_ai=cfg.get("confirm_ai",False),max_ai_shots=cfg.get("max_ai_shots",0)))
         self.change(j["id"],status="rendering",stage="render",visual_job_id=child["id"],assembly_job_id=None)
     def assemble(self,j):
         pid=j["project_id"];cfg=json.loads(j["settings"]);self.check_plans(j)

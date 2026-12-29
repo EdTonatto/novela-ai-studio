@@ -18,6 +18,8 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .voice import fingerprint, utc
 from .cinema import shots, performance
+from .direction import CinematicDirection
+from . import hybrid
 from .visual_library import VisualLibrary
 
 Location = Literal["street","park","school","hospital","home","mansion","room","bedroom","kitchen","shop","playground","beach","forest","plaza","bus_stop"]
@@ -26,7 +28,7 @@ Camera = Literal["auto","wide","medium","close","detail"]
 Mood = Literal["day","cool","warm","dramatic"]
 Prop = Literal["coin","gift","teddy","lemonade","dog","books","phone","backpack","umbrella","ball","flower","clock","key","heart"]
 COLOR_RE = r"^#[0-9A-Fa-f]{6}$"
-VERSION = "visual-3.0"
+VERSION = "visual-4.0"
 UUID_RE=r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
 
 def blender_failure(log_path,code):
@@ -92,8 +94,10 @@ class Direction(BaseModel):
     environment_y: float = Field(default=2,ge=-10,le=15)
     environment_z: float = Field(default=0,ge=-3,le=3)
     custom_props: list[Placement] = Field(default_factory=list,max_length=4)
+    cinematic: CinematicDirection|None = None
     @model_validator(mode="after")
     def prop_limit(self):
+        if self.cinematic:self.cinematic.validate_cast(self.cast)
         if len(self.props)+len(self.custom_props)>4:raise ValueError("Até quatro objetos por cena, incluindo importados.")
         return self
 
@@ -114,6 +118,9 @@ class RenderRequest(BaseModel):
     kind: Literal["preview","blend","scene","movie"] = "preview"
     scene_id: str | None = Field(default=None,max_length=64)
     quality: Literal["draft","standard","full"] = "draft"
+    render_mode: Literal["economy","cinematic","hybrid"] = "economy"
+    confirm_ai: bool = False
+    max_ai_shots: int = Field(default=0,ge=0,le=8)
 
 COLORS={"azul":"#3578B7","verde":"#40976A","vermelh":"#D85252","amarel":"#E4B84A","rosa":"#DB83A3","roxa":"#8E72B8","preta":"#34313C","branca":"#E7E3DC","laranja":"#DF9250"}
 def norm(s):
@@ -237,6 +244,15 @@ class VisualService:
         r["progress"]=100 if r["status"]=="ready" else None
         r["progress_detail"]="Render concluído" if r["status"]=="ready" else "Preparando cenas no Blender"
         r["frames_done"]=None;r["frames_total"]=None
+        r["render_mode"]="economy"
+        try:
+            meta=json.loads((self.jobdir(r["id"])/"plan.json").read_text(encoding="utf8"))
+            r["render_mode"]=meta.get("render_mode","economy")
+            status=self.jobdir(r["id"])/"hybrid_progress.json"
+            if status.exists() and r["status"]=="running":
+                stats=json.loads(status.read_text());r.update(progress=99,progress_detail=f"IA: {stats['done']}/{stats['total']} planos")
+                return r
+        except (ValueError,OSError,KeyError):pass
         if r["kind"] in ("scene","movie"):
             root=self.jobdir(r["id"]);log=root/"render.log"
             try:
@@ -274,6 +290,10 @@ class VisualService:
         if body.kind in ("movie","blend") and len(p["scenes"])>40:raise HTTPException(400,"Até 40 cenas por projeto visual nesta versão.")
         if body.kind in ("preview","scene") and body.scene_id not in {s["id"] for s in p["scenes"]}:raise HTTPException(400,"Selecione uma cena válida.")
         if body.kind=="movie" and p["duration_ms"]>180000:raise HTTPException(400,"Render de filme limitado a três minutos; revise a timeline.")
+        if body.render_mode=="hybrid" and body.kind in ("scene","movie"):
+            try:hybrid.check(p,body.max_ai_shots,body.confirm_ai,body.scene_id if body.kind=="scene" else None)
+            except ValueError as e:raise HTTPException(400,str(e))
+            if not shutil.which("ffmpeg"):raise HTTPException(503,"FFmpeg necessário para modo híbrido.")
         if not shutil.which("blender"):raise HTTPException(503,"Blender não encontrado no PATH.")
         if body.kind=="movie" and not shutil.which("ffmpeg"):raise HTTPException(503,"FFmpeg necessário para juntar cenas.")
         with self.lock:
@@ -283,7 +303,7 @@ class VisualService:
                 refs=p["models"]
                 if len(refs)>24 or sum(self.library.path(aid).stat().st_size for aid in refs)>512*1024*1024:raise HTTPException(413,"Até 24 modelos e 512 MiB por render.")
                 self.library.snapshot(refs,root)
-                (root/"plan.json").write_text(json.dumps(p,ensure_ascii=False),encoding="utf8")
+                (root/"plan.json").write_text(json.dumps({**p,"render_mode":body.render_mode},ensure_ascii=False),encoding="utf8")
             except Exception:
                 shutil.rmtree(root,ignore_errors=True);raise
             with self.store.connect() as db:db.execute("INSERT INTO visual_jobs VALUES(?,?,?,?,?,?,?,?,?,NULL)",(jid,id,p["plan_id"],body.kind,body.scene_id,body.quality,"queued",utc(),utc()))
@@ -308,6 +328,20 @@ class VisualService:
                         if self.cancel:raise RuntimeError("cancelled")
                         self.proc=subprocess.Popen([shutil.which("ffmpeg"),"-v","error","-nostdin","-y","-f","concat","-safe","1","-i","concat.txt","-c","copy","-movflags","+faststart","movie.mp4"],cwd=root,stdout=log,stderr=subprocess.STDOUT)
                     if self.proc.wait():raise RuntimeError("Falha na concatenação FFmpeg.")
+            if body.render_mode=="hybrid" and body.kind in ("movie","scene"):
+                p=json.loads((root/"plan.json").read_text(encoding="utf8"))
+                name="movie.mp4" if body.kind=="movie" else "scene.mp4"
+                source=root/"local_visual.mp4";(root/name).rename(source)
+                def ff(args):
+                    with (root/"render.log").open("ab") as log:
+                        with self.lock:
+                            if self.cancel:raise RuntimeError("cancelled")
+                            self.proc=subprocess.Popen([shutil.which("ffmpeg"),"-v","error","-nostdin","-y",*args],cwd=root,stdout=log,stderr=subprocess.STDOUT)
+                        if self.proc.wait():raise RuntimeError("Falha ao normalizar planos híbridos.")
+                def report(done,total):
+                    (root/"hybrid_progress.json").write_text(json.dumps({"done":done,"total":total}))
+                cache=self.root/"ai_cache"/p["plan_id"]/body.quality
+                hybrid.replace_shots(p,root,source,root/name,cache,body.quality,body.scene_id if body.kind=="scene" else None,ff,lambda:self.cancel,report)
             expected={"preview":"preview.png","blend":"visual.blend","scene":"scene.mp4","movie":"movie.mp4"}[body.kind]
             if not (root/expected).is_file() or not (root/expected).stat().st_size:raise RuntimeError("Arquivo de saída não encontrado.")
             self.set_status(jid,"cancelled" if self.cancel else "ready")
