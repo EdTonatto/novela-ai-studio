@@ -1,5 +1,63 @@
 {
   "$defs": {
+    "Bible": {
+      "additionalProperties": false,
+      "properties": {
+        "trigger": {
+          "maxLength": 3000,
+          "minLength": 1,
+          "title": "Trigger",
+          "type": "string"
+        },
+        "consequence": {
+          "maxLength": 3000,
+          "minLength": 1,
+          "title": "Consequence",
+          "type": "string"
+        },
+        "exception": {
+          "maxLength": 3000,
+          "minLength": 1,
+          "title": "Exception",
+          "type": "string"
+        },
+        "stake": {
+          "maxLength": 3000,
+          "minLength": 1,
+          "title": "Stake",
+          "type": "string"
+        },
+        "attempts": {
+          "maxLength": 3000,
+          "minLength": 1,
+          "title": "Attempts",
+          "type": "string"
+        },
+        "clue": {
+          "maxLength": 3000,
+          "minLength": 1,
+          "title": "Clue",
+          "type": "string"
+        },
+        "resolution": {
+          "maxLength": 3000,
+          "minLength": 1,
+          "title": "Resolution",
+          "type": "string"
+        }
+      },
+      "required": [
+        "trigger",
+        "consequence",
+        "exception",
+        "stake",
+        "attempts",
+        "clue",
+        "resolution"
+      ],
+      "title": "Bible",
+      "type": "object"
+    },
     "Character": {
       "additionalProperties": false,
       "properties": {
@@ -35,6 +93,251 @@
         "name"
       ],
       "title": "Character",
+      "type": "object"
+    },
+    "CharacterDirection": {
+      "additionalProperties": false,
+      "properties": {
+        "body": {
+          "enum": [
+            "child",
+            "adult"
+          ],
+          "title": "Body",
+          "type": "string"
+        },
+        "skin": {
+          "pattern": "^#[0-9A-Fa-f]{6}$",
+          "title": "Skin",
+          "type": "string"
+        },
+        "hair": {
+          "pattern": "^#[0-9A-Fa-f]{6}$",
+          "title": "Hair",
+          "type": "string"
+        },
+        "shirt": {
+          "pattern": "^#[0-9A-Fa-f]{6}$",
+          "title": "Shirt",
+          "type": "string"
+        },
+        "pants": {
+          "pattern": "^#[0-9A-Fa-f]{6}$",
+          "title": "Pants",
+          "type": "string"
+        },
+        "hairstyle": {
+          "default": "short",
+          "enum": [
+            "short",
+            "long",
+            "curly",
+            "bald",
+            "bun",
+            "spiky"
+          ],
+          "title": "Hairstyle",
+          "type": "string"
+        },
+        "style": {
+          "default": "blocky",
+          "enum": [
+            "blocky",
+            "stylized",
+            "fruit"
+          ],
+          "title": "Style",
+          "type": "string"
+        },
+        "fruit": {
+          "default": "apple",
+          "enum": [
+            "apple",
+            "strawberry",
+            "banana",
+            "orange",
+            "pear"
+          ],
+          "title": "Fruit",
+          "type": "string"
+        },
+        "clothing": {
+          "default": "sweater",
+          "enum": [
+            "sweater",
+            "tshirt",
+            "hoodie",
+            "dress",
+            "jacket",
+            "uniform"
+          ],
+          "title": "Clothing",
+          "type": "string"
+        },
+        "accessory": {
+          "default": "none",
+          "enum": [
+            "none",
+            "glasses",
+            "hat",
+            "bow",
+            "backpack",
+            "necklace"
+          ],
+          "title": "Accessory",
+          "type": "string"
+        },
+        "voice_gender": {
+          "default": "any",
+          "enum": [
+            "female",
+            "male",
+            "any"
+          ],
+          "title": "Voice Gender",
+          "type": "string"
+        },
+        "voice_age": {
+          "default": "any",
+          "enum": [
+            "child",
+            "young",
+            "adult",
+            "senior",
+            "any"
+          ],
+          "title": "Voice Age",
+          "type": "string"
+        },
+        "voice_speed": {
+          "default": 1,
+          "maximum": 1.25,
+          "minimum": 0.75,
+          "title": "Voice Speed",
+          "type": "number"
+        },
+        "voice_pitch": {
+          "default": 0,
+          "maximum": 4,
+          "minimum": -4,
+          "title": "Voice Pitch",
+          "type": "number"
+        },
+        "voice_expressiveness": {
+          "default": 0.85,
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Voice Expressiveness",
+          "type": "number"
+        }
+      },
+      "required": [
+        "body",
+        "skin",
+        "hair",
+        "shirt",
+        "pants"
+      ],
+      "title": "CharacterDirection",
+      "type": "object"
+    },
+    "CreativePlan": {
+      "additionalProperties": false,
+      "properties": {
+        "mode": {
+          "default": "auto",
+          "enum": [
+            "auto",
+            "review"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "bible": {
+          "$ref": "#/$defs/Bible"
+        },
+        "checks": {
+          "$ref": "#/$defs/EditorialChecks"
+        },
+        "notes": {
+          "default": "",
+          "maxLength": 5000,
+          "title": "Notes",
+          "type": "string"
+        },
+        "characters": {
+          "additionalProperties": {
+            "$ref": "#/$defs/CharacterDirection"
+          },
+          "maxProperties": 80,
+          "title": "Characters",
+          "type": "object"
+        },
+        "scenes": {
+          "additionalProperties": {
+            "$ref": "#/$defs/SceneDirection"
+          },
+          "maxProperties": 200,
+          "title": "Scenes",
+          "type": "object"
+        }
+      },
+      "required": [
+        "bible",
+        "checks",
+        "characters",
+        "scenes"
+      ],
+      "title": "CreativePlan",
+      "type": "object"
+    },
+    "EditorialChecks": {
+      "additionalProperties": false,
+      "properties": {
+        "rule": {
+          "title": "Rule",
+          "type": "boolean"
+        },
+        "pov": {
+          "title": "Pov",
+          "type": "boolean"
+        },
+        "examples": {
+          "title": "Examples",
+          "type": "boolean"
+        },
+        "stakes": {
+          "title": "Stakes",
+          "type": "boolean"
+        },
+        "attempts": {
+          "title": "Attempts",
+          "type": "boolean"
+        },
+        "twist": {
+          "title": "Twist",
+          "type": "boolean"
+        },
+        "ending": {
+          "title": "Ending",
+          "type": "boolean"
+        },
+        "originality": {
+          "title": "Originality",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "rule",
+        "pov",
+        "examples",
+        "stakes",
+        "attempts",
+        "twist",
+        "ending",
+        "originality"
+      ],
+      "title": "EditorialChecks",
       "type": "object"
     },
     "Line": {
@@ -139,6 +442,256 @@
       ],
       "title": "Scene",
       "type": "object"
+    },
+    "SceneDirection": {
+      "additionalProperties": false,
+      "properties": {
+        "location": {
+          "enum": [
+            "street",
+            "park",
+            "school",
+            "hospital",
+            "home",
+            "mansion",
+            "room",
+            "bedroom",
+            "kitchen",
+            "shop",
+            "playground",
+            "beach",
+            "forest",
+            "plaza",
+            "bus_stop"
+          ],
+          "title": "Location",
+          "type": "string"
+        },
+        "action": {
+          "enum": [
+            "idle",
+            "talk",
+            "wave",
+            "walk",
+            "sad",
+            "celebrate",
+            "hug",
+            "run",
+            "cry",
+            "play",
+            "give",
+            "pick_up",
+            "react"
+          ],
+          "title": "Action",
+          "type": "string"
+        },
+        "camera": {
+          "default": "auto",
+          "enum": [
+            "auto",
+            "wide",
+            "medium",
+            "close",
+            "detail"
+          ],
+          "title": "Camera",
+          "type": "string"
+        },
+        "mood": {
+          "default": "day",
+          "enum": [
+            "day",
+            "cool",
+            "warm",
+            "dramatic"
+          ],
+          "title": "Mood",
+          "type": "string"
+        },
+        "expression": {
+          "default": "auto",
+          "enum": [
+            "auto",
+            "neutral",
+            "happy",
+            "sad",
+            "worried",
+            "surprised",
+            "determined",
+            "angry",
+            "tender"
+          ],
+          "title": "Expression",
+          "type": "string"
+        },
+        "motion": {
+          "default": "auto",
+          "enum": [
+            "auto",
+            "static",
+            "push",
+            "pull",
+            "track",
+            "orbit"
+          ],
+          "title": "Motion",
+          "type": "string"
+        },
+        "shot_seconds": {
+          "default": 4.5,
+          "maximum": 10,
+          "minimum": 1.5,
+          "title": "Shot Seconds",
+          "type": "number"
+        },
+        "focus": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Focus"
+        },
+        "lip_sync": {
+          "default": true,
+          "title": "Lip Sync",
+          "type": "boolean"
+        },
+        "end_face_light": {
+          "default": true,
+          "title": "End Face Light",
+          "type": "boolean"
+        },
+        "rule_effect": {
+          "default": "auto",
+          "enum": [
+            "auto",
+            "none",
+            "coins",
+            "clock",
+            "glow",
+            "barrier"
+          ],
+          "title": "Rule Effect",
+          "type": "string"
+        },
+        "cast": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 4,
+          "minItems": 1,
+          "title": "Cast",
+          "type": "array"
+        },
+        "props": {
+          "items": {
+            "enum": [
+              "coin",
+              "gift",
+              "teddy",
+              "lemonade",
+              "dog",
+              "books",
+              "phone",
+              "backpack",
+              "umbrella",
+              "ball",
+              "flower",
+              "clock",
+              "key",
+              "heart"
+            ],
+            "type": "string"
+          },
+          "maxItems": 4,
+          "title": "Props",
+          "type": "array"
+        },
+        "music": {
+          "default": "neutral",
+          "enum": [
+            "curiosity",
+            "comedy",
+            "sadness",
+            "hope",
+            "tension",
+            "triumph",
+            "happy",
+            "neutral",
+            "none"
+          ],
+          "title": "Music",
+          "type": "string"
+        },
+        "ambience": {
+          "default": "none",
+          "enum": [
+            "street",
+            "park",
+            "school",
+            "hospital",
+            "home",
+            "room",
+            "rain",
+            "neutral",
+            "none"
+          ],
+          "title": "Ambience",
+          "type": "string"
+        },
+        "effect": {
+          "default": "none",
+          "enum": [
+            "hook",
+            "failure",
+            "suspense",
+            "reveal",
+            "victory",
+            "steps",
+            "door",
+            "rain",
+            "neutral",
+            "none"
+          ],
+          "title": "Effect",
+          "type": "string"
+        },
+        "music_gain": {
+          "default": 0.12,
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Music Gain",
+          "type": "number"
+        },
+        "ambience_gain": {
+          "default": 0.08,
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Ambience Gain",
+          "type": "number"
+        },
+        "effect_gain": {
+          "default": 0.35,
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Effect Gain",
+          "type": "number"
+        }
+      },
+      "required": [
+        "location",
+        "action",
+        "cast"
+      ],
+      "title": "SceneDirection",
+      "type": "object"
     }
   },
   "additionalProperties": false,
@@ -218,6 +771,17 @@
       "maxItems": 200,
       "title": "Scenes",
       "type": "array"
+    },
+    "creative": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/CreativePlan"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     }
   },
   "required": [

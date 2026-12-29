@@ -151,6 +151,9 @@ class ProductionService:
         if cfg["sound_mode"]=="adaptive":
             s=self.sound.state(pid)
             if s["timeline_id"]!=t["plan_id"]:raise HTTPException(409,"Timeline mudou na direção sonora.")
+            if not s["approved"] and self.current(j)["story"].get("creative",{}):
+                if self.current(j)["story"]["creative"]["mode"]=="auto":
+                    s=self.sound.save(pid,SoundUpdate(timeline_id=s["timeline_id"],version=s["version"],cues=s["cues"]))
             if not s["approved"]:
                 self.change(j["id"],status="awaiting_sound",stage="sound",timeline_id=t["plan_id"],visual_plan_id=v["plan_id"],sound_plan_id=s["sound_plan_id"],quote=None,error=None)
                 return
@@ -220,6 +223,10 @@ class ProductionService:
                 self.current(j);self.prepared(self.raw(jid));return
             if j["stage"]=="render":self.render(j);return
             if j["stage"]=="assembly":self.assemble(j);return
+            p=self.current(j);creative=p["story"].get("creative")
+            if creative and creative["mode"]=="auto" and self.intelligence.state(pid)["effective_approved"]:
+                if not all(shutil.which(x) for x in ("blender","ffmpeg","ffprobe")):raise HTTPException(503,"Instale Blender, FFmpeg e FFprobe antes de produzir.")
+                if self.voice.provider.configured:await self.voice.auto_cast(pid,j["revision"])
             v=self.preflight(j)
             if all(l["clip"] and l["clip"]["audio_available"] for l in v["lines"]):self.prepared(j);return
             if not self.voice.provider.configured:raise HTTPException(400,"Configure HeyGen na aba Vozes.")
@@ -252,3 +259,4 @@ def production_router(service):
     @r.post("/{job_id}/action")
     async def action(job_id:uuid.UUID,req:Action):return service.action(str(job_id),req)
     return r
+

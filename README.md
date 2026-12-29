@@ -206,3 +206,33 @@ O workflow manual **Deploy Novela MCP** aplica migrações, publica e verifica a
 5. Teste `get_story_schema` antes de enviar um roteiro. Para revogar todas as autorizações, renove OAUTH_OWNER_SECRET e execute o deploy novamente. Não compartilhe a chave de dono com outros serviços.
 
 OAuth é limitado a um único proprietário e ao recurso /mcp; não é um sistema multiusuário. As credenciais OAuth são armazenadas como hashes no D1. A descoberta e os endpoints públicos não dão acesso aos roteiros sem autorização.
+
+
+## Direção criativa pelo ChatGPT (MCP)
+
+O contrato v1 aceita opcionalmente `creative` (projetos anteriores continuam legíveis).
+Para um projeto novo, peça ao ChatGPT que consulte `get_story_schema`, crie o roteiro
+(consulte também `get_story_memory` para evitar repetir trabalhos enviados pelo MCP) com os sete campos da Bíblia, oito verificações editoriais honestas, e a direção
+de todos os personagens e cenas, e envie `submit_story`. Os IDs em
+`creative.characters` e `creative.scenes` devem coincidir com os IDs do roteiro.
+O motor utiliza os parâmetros de visual 3D, voz e categorias de áudio da biblioteca;
+não invente nomes de modelos, vozes ou arquivos. O motor procedural tem limitações,
+e as categorias que não possuem áudio local permanecem silenciosas.
+
+- `creative.mode: "auto"`: parecer editorial completo da IA e sem bloqueios
+  estruturais já permite iniciar a produção; seleciona vozes do catálogo público
+  quando disponíveis e aceita a direção sonora local sem revisão intermediária.
+- `creative.mode: "review"`: mesmas decisões criativas, mas o produtor aprova antes
+  de avançar. As configurações técnicas permanecem editáveis.
+- A autorização de créditos HeyGen continua obrigatória para cada estimativa.
+  A importação MCP não inicia renderização, geração paga nem publicação.
+- Para projetos já importados, abra História → Preencher/Revisar com ChatGPT,
+  copie o pedido e envie na conversa com Novela MCP conectado. A ferramenta
+  `submit_story` aceita `target: {project_id, revision}` para atualizar o mesmo
+  projeto. A revisão é rejeitada se estiver desatualizada, e retries não duplicam
+  a atualização. Sincronize a fila e confira o parecer. Se o MCP estiver
+  indisponível, importe a revisão JSON completa pela mesma aba.
+- O botão prepara o pedido para o ChatGPT externo; não chama um modelo pago na
+  máquina local. Não exige uma nova chave de API OpenAI.
+- A escolha de voz depende do catálogo real e de vozes ativas; se não encontrar
+  opções compatíveis, a produção pausa para seleção manual. Não usa IDs fictícios.

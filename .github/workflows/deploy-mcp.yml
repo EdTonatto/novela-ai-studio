@@ -1,6 +1,11 @@
 name: Deploy Novela MCP
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'mcp/**'
+      - '.github/workflows/deploy-mcp.yml'
 permissions:
   contents: read
 concurrency:
@@ -84,7 +89,7 @@ jobs:
               const tokens=await issued.json();
               try {
                 const tools=await fetch(mcp,{method:"POST",headers:{...headers,Authorization:"Bearer "+tokens.access_token},body:rpc});
-                if(!tools.ok || (await tools.json()).result?.tools?.length!==3)throw Error("Authenticated MCP tools failed");
+                if(!tools.ok || (await tools.json()).result?.tools?.length!==4)throw Error("Authenticated MCP tools failed");
               } finally {
                 const revoked=await post("/oauth/revoke",{client_id:client.client_id,token:tokens.refresh_token});
                 if(!revoked.ok)throw Error("Revocation failed");
@@ -99,3 +104,4 @@ jobs:
           console.error("Worker endpoint verification failed. Check deployment and subdomain.");
           process.exit(1);
           JS
+

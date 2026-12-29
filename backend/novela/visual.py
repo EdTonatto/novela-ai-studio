@@ -162,8 +162,11 @@ class VisualService:
         return (r["version"],VisualSettings.model_validate_json(r["settings"])) if r else (0,VisualSettings())
     def plan(self,id):
         t=self.timeline.plan(id);version,settings=self.settings(id)
-        chars=[]
-        for c in t["characters"]:chars.append({**c,"profile":settings.characters.get(c["id"],auto_profile(c,t["style"])).model_dump()})
+        chars=[];creative=t.get("creative") or {}
+        for c in t["characters"]:
+            supplied=creative.get("characters",{}).get(c["id"])
+            base=Profile.model_validate({k:v for k,v in supplied.items() if k in Profile.model_fields}) if supplied else auto_profile(c,t["style"])
+            chars.append({**c,"profile":settings.characters.get(c["id"],base).model_dump()})
         ids={c["id"] for c in chars}
         scenes=[];attempt=0
         voice_state=self.timeline.voice.state(id)
@@ -173,7 +176,9 @@ class VisualService:
         protagonist=next((c["id"] for c in chars if includes(norm(c["role"]),"protagon","narrador","narrator")),chars[0]["id"] if chars else None)
         for s in t["scenes"]:
             lines=[l for l in t["lines"] if l["scene_id"]==s["id"]]
-            d=settings.scenes.get(s["id"],auto_direction(s,lines,chars))
+            supplied=creative.get("scenes",{}).get(s["id"])
+            base=Direction.model_validate({k:v for k,v in supplied.items() if k in Direction.model_fields}) if supplied else auto_direction(s,lines,chars)
+            d=settings.scenes.get(s["id"],base)
             d=d.model_copy(update={"cast":[c for c in d.cast if c in ids]})
             if d.focus not in d.cast:d=d.model_copy(update={"focus":None})
             if s["stage"]=="attempt":attempt+=1
@@ -332,3 +337,4 @@ def visual_router(service):
     @r.get("/jobs/{job_id}/artifact/{kind}")
     def artifact(id:str,job_id:uuid.UUID,kind:Literal["preview","blend","scene","movie","log","plan"]):return service.artifact(id,str(job_id),kind)
     return r
+

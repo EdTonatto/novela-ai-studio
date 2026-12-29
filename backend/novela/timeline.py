@@ -220,6 +220,8 @@ class TimelineService:
                 "frame_start":1,"frame_end":frame,"duration_ms":total,"target_ms":story.target_duration_seconds*1000,
                 "scenes":scenes,"lines":lines,"captions":captions,"missing_audio":missing,"estimated_caption_lines":estimated,
                 "audio_complete":bool(lines) and not missing,"render_ready":not blockers,"blockers":blockers,"warnings":warnings}
+        if story.creative:
+            plan["creative"]=story.creative.model_dump(mode="json")
         plan["plan_id"] = fingerprint(plan)
         return plan
 
@@ -312,3 +314,4 @@ def timeline_router(service):
         content = json.dumps(p, ensure_ascii=False, indent=2) if fmt=="json" else subtitle_text(p,fmt)
         return Response(content, media_type="application/json" if fmt=="json" else ("text/vtt" if fmt=="vtt" else "text/plain"), headers={"Content-Disposition":f'attachment; filename="timeline{draft}.{fmt}"'})
     return router
+

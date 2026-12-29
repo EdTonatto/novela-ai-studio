@@ -174,6 +174,47 @@ class VoiceService:
         if profile.mode=="professional" and profile.preferred_model=="turbo":raise HTTPException(400,"Voz profissional incompatível com Turbo.")
         with self.store.connect() as db:db.execute("INSERT INTO voice_profiles VALUES(?,?,?) ON CONFLICT(project_id,character_id) DO UPDATE SET profile=excluded.profile",(id,character,profile.model_dump_json()))
         return profile
+    async def auto_cast(self,id,revision):
+        """Use the provider's real public catalogue; never synthesize or override manual profiles."""
+        async with self.lock:
+            project,story=self.project(id)
+            if project["revision"]!=revision:raise HTTPException(409,"Roteiro alterado.")
+            if not story.creative:raise HTTPException(400,"Solicite a direção criativa ao ChatGPT primeiro.")
+            profiles=self.profiles(id);needed={l.character_id for sc in story.scenes for l in sc.lines}
+            missing=[c for c in story.characters if c.id in needed and c.id not in profiles]
+            if not missing:return self.state(id)
+            language=story.language.split("-")[0].lower()
+            candidates=[];token=None
+            for _ in range(4):
+                page=await self.provider.voices("public",language,"",token)
+                candidates.extend(page.get("voices",[]));token=page.get("next_token")
+                if not token:break
+            used={p.voice_id for p in profiles.values()};selected={}
+            for c in missing:
+                d=story.creative.characters[c.id]
+                def compatible(v):
+                    gender=str(v.get("gender") or "").lower()
+                    lang=str(v.get("language") or "").lower()
+                    return (v.get("voice_id") and v["voice_id"] not in used and v.get("status")=="ACTIVE"
+                            and v.get("mode") in ("instant","professional")
+                            and (story.voice_mode!="turbo" or v["mode"]=="instant")
+                            and (d.voice_gender=="any" or gender==d.voice_gender)
+                            and (not lang or lang.split("-")[0]==language or lang in {"en":"english","pt":"portuguese"}.get(language,"#").split("|")))
+                pool=[v for v in candidates if compatible(v)]
+                if not pool:raise HTTPException(400,"Não encontrei voz compatível no catálogo para "+c.name+". Escolha uma voz na aba Vozes.")
+                def rank(v):
+                    tags=str(v.get("tags") or "").lower()
+                    return (str(v.get("locale") or "").lower()==story.language.lower(),d.voice_age!="any" and d.voice_age in tags,v["mode"]=="instant",str(v["voice_id"]))
+                v=max(pool,key=rank)
+                profile=VoiceProfile(voice_id=v["voice_id"],name=v.get("name") or v["voice_id"],mode=v["mode"],preferred_model="turbo" if v["mode"]=="instant" and story.voice_mode=="turbo" else "instant",speed=d.voice_speed,pitch_shift=d.voice_pitch,expressiveness=d.voice_expressiveness)
+                selected[c.id]=profile;used.add(profile.voice_id)
+            with self.store.connect() as db:
+                db.execute("BEGIN IMMEDIATE")
+                row=db.execute("SELECT revision FROM projects WHERE id=?",(id,)).fetchone()
+                if not row or row["revision"]!=revision:raise HTTPException(409,"Roteiro alterado.")
+                for cid,profile in selected.items():
+                    db.execute("INSERT OR IGNORE INTO voice_profiles VALUES(?,?,?)",(id,cid,profile.model_dump_json()))
+            return self.state(id)
     def choose(self,story,profile,requested):
         if requested!="auto":return requested
         return profile.preferred_model if story.voice_mode=="smart" else story.voice_mode
@@ -301,6 +342,8 @@ def voice_router(service):
     @router.put("/projects/{id}/voice/profiles/{character_id}")
     async def profile(id:str,character_id:str,body:VoiceProfile):
         async with service.lock:return await safe(service.save_profile(id,character_id,body))
+    @router.post("/projects/{id}/voice/auto-cast")
+    async def auto_cast(id:str,revision:int=Query(ge=1)):return await safe(service.auto_cast(id,revision))
     @router.post("/projects/{id}/voice/quote")
     async def quote_voice(id:str,body:QuoteRequest):return await safe(service.quote(id,body))
     @router.post("/projects/{id}/voice/generate")
@@ -308,3 +351,4 @@ def voice_router(service):
     @router.get("/projects/{id}/voice/audio/{clip_id}")
     def audio(id:str,clip_id:uuid.UUID):return service.audio(id,str(clip_id))
     return router
+

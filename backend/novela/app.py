@@ -41,8 +41,14 @@ def make_app(db_path=None, voice_provider=None):
                 try: story=Story.model_validate(job["story"])
                 except ValidationError:
                     ack=await client.post(url+"/worker/ack",json={"id":job["id"],"status":"rejected","error":"Contrato de roteiro inválido"}); ack.raise_for_status(); continue
-                project=store.create(story,job["id"])
-                ack=await client.post(url+"/worker/ack",json={"id":job["id"],"status":"imported","project_id":project["id"]}); ack.raise_for_status()
+                if job.get("target"):
+                    target=job["target"]
+                    project_id=store.apply_remote_revision(job["id"],target["project_id"],target["revision"],story)
+                    if not project_id:
+                        ack=await client.post(url+"/worker/ack",json={"id":job["id"],"status":"rejected","error":"Revisão desatualizada ou direção criativa inválida"});ack.raise_for_status();continue
+                else:
+                    project_id=store.create(story,job["id"])["id"]
+                ack=await client.post(url+"/worker/ack",json={"id":job["id"],"status":"imported","project_id":project_id}); ack.raise_for_status()
                 imported+=1
             return {"configured":True,"imported":imported}
     async def poll():
@@ -131,3 +137,4 @@ def make_app(db_path=None, voice_provider=None):
         try: return await sync()
         except Exception: raise HTTPException(502,"Falha na comunicação com a fila remota; verifique configuração e logs.")
     return app
+

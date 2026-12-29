@@ -54,7 +54,7 @@ async function call(method,params,id=1){
 }
 const init=await call("initialize",{protocolVersion:"2025-03-26",capabilities:{},clientInfo:{name:"test",version:"1"}});
 assert.equal(init.serverInfo.name,"novela-ai-studio");
-const list=await call("tools/list",{});assert.equal(list.tools.length,3);
+const list=await call("tools/list",{});assert.equal(list.tools.length,4);
 const submitted=await call("tools/call",{name:"submit_story",arguments:{request_key:"test-1234567",story}});
 assert.equal(submitted.isError,undefined);const first=JSON.parse(submitted.content[0].text);
 const duplicate=await call("tools/call",{name:"submit_story",arguments:{request_key:"test-1234567",story}});
@@ -64,6 +64,15 @@ const ack=await request("/worker/ack",{token:env.WORKER_TOKEN,body:{id:first.id,
 const status=await call("tools/call",{name:"get_story_status",arguments:{id:first.id}});
 assert.equal(JSON.parse(status.content[0].text).status,"imported");
 assert.equal((await (await request("/worker/jobs",{token:env.WORKER_TOKEN})).json()).jobs.length,0);
+const target={project_id:crypto.randomUUID(),revision:1};
+const invalidRevision=await call("tools/call",{name:"submit_story",arguments:{request_key:"revision-invalid",story,target}});
+assert.equal(invalidRevision.isError,true);
+const creativeStory={...story,creative:{mode:"auto",bible:Object.fromEntries(["trigger","consequence","exception","stake","attempts","clue","resolution"].map(k=>[k,"direction"])),checks:Object.fromEntries(["rule","pov","examples","stakes","attempts","twist","ending","originality"].map(k=>[k,true])),characters:Object.fromEntries(story.characters.map(c=>[c.id,{body:"child",skin:"#CC9675",hair:"#51352B",shirt:"#FFCC00",pants:"#34415B"}])),scenes:Object.fromEntries(story.scenes.map(s=>[s.id,{location:"park",action:"talk",cast:[story.characters[0].id]}]))}};
+const revision=await call("tools/call",{name:"submit_story",arguments:{request_key:"revision-valid-123",story:creativeStory,target}});
+assert.equal(revision.isError,undefined);
+const revisionJobs=await (await request("/worker/jobs",{token:env.WORKER_TOKEN})).json();
+assert.deepEqual(revisionJobs.jobs[0].target,target);assert.deepEqual(revisionJobs.jobs[0].story,creativeStory);
+const memory=await call("tools/call",{name:"get_story_memory",arguments:{limit:10}});assert.equal(JSON.parse(memory.content[0].text).entries.length,2);
 console.log("MCP smoke: initialize, tools/list, submit, duplicate, queue, ack, status, auth OK");
 
 const saved=env.OAUTH_OWNER_SECRET;env.OAUTH_OWNER_SECRET="new-secret-".repeat(4);
@@ -75,3 +84,4 @@ const secretClient=await (await register({redirect_uris:["https://chatgpt.com/co
 assert.equal((await postForm("/oauth/token",{grant_type:"refresh_token",client_id:secretClient.client_id,refresh_token:tokens.refresh_token})).status,401);
 assert.equal((await postForm("/oauth/token",{grant_type:"refresh_token",client_id:secretClient.client_id,client_secret:secretClient.client_secret,refresh_token:tokens.refresh_token})).status,400);
 console.log("OAuth smoke: metadata, DCR, owner consent, PKCE, resource, replay, refresh, separation, rotation, revocation OK");
+

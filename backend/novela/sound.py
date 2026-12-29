@@ -82,6 +82,23 @@ def scene_mood(scene,lines,attempt):
 
 def propose(plan,assets):
     cues=[];attempt=0;groups=[];amb=[]
+    directed=(plan.get("creative") or {}).get("scenes")
+    if directed:
+        for scene in plan["scenes"]:
+            d=directed[scene["id"]]
+            for kind,gain_key in (("music","music_gain"),("ambience","ambience_gain"),("effect","effect_gain")):
+                cat=d[kind]
+                if cat=="none" or d[gain_key]<=0:continue
+                start,end=scene["start_ms"],scene["end_ms"]
+                if kind=="effect":end=min(end,start+1800)
+                if end<=start:continue
+                aid=pick(assets,kind,cat,[plan["project_id"],cat],False)
+                # Merge adjacent music/ambience with identical assets and gains.
+                prev=next((c for c in reversed(cues) if c.kind==kind),None)
+                if kind!="effect" and prev and prev.category==cat and prev.gain==d[gain_key] and str(prev.asset_id)==str(aid) and prev.end_ms==start:
+                    prev.end_ms=end
+                else:cues.append(Cue(kind=kind,category=cat,label=scene["id"],asset_id=aid,start_ms=start,end_ms=end,gain=d[gain_key],fade_ms=60 if kind=="effect" else 650,loop=kind!="effect"))
+        return sorted(cues,key=lambda c:(c.kind,c.start_ms))
     lines=plan["lines"];seed=plan["project_id"]
     def append_group(groups,category,scene):
         if groups and groups[-1]["category"]==category and groups[-1]["end_ms"]==scene["start_ms"]:
@@ -296,3 +313,4 @@ def sound_router(service):
     @r.put("/projects/{id}/sound")
     def save(id:str,body:SoundUpdate):return service.save(id,body)
     return r
+

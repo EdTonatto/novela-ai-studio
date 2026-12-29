@@ -19,10 +19,11 @@ function result(value:unknown){return {content:[{type:"text" as const,text:JSON.
 function error(message:string){return {...result({error:message}),isError:true}}
 function server(env:Env){
  const s=new McpServer({name:"novela-ai-studio",version:"0.1.0"});
- s.registerTool("get_story_schema",{description:"Contrato JSON v1 para o roteiro. Consulte antes de enviar. A produção não é iniciada.",inputSchema:{}},async()=>result(schema));
- s.registerTool("submit_story",{description:"Enfileira roteiro para importação local. Não gera vozes nem renderiza. Use request_key único e estável em retries.",inputSchema:{request_key:z.string().min(8).max(128),story:z.record(z.unknown())}},async({request_key,story})=>{
+ s.registerTool("get_story_schema",{description:"Contrato JSON v1 para roteiro e direção criativa. Preencha creative (Bíblia, parecer editorial, personagens, cenas e som) integralmente. Consulte antes de enviar.",inputSchema:{}},async()=>result(schema));
+ s.registerTool("submit_story",{description:"Enfileira roteiro completo com creative. Opcionalmente revise projeto existente usando target com project_id e revisão atual fornecidos pelo Studio. Não gera vozes nem renderiza. Use request_key único e estável em retries.",inputSchema:{request_key:z.string().min(8).max(128),story:z.record(z.unknown()),target:z.object({project_id:z.string().uuid(),revision:z.number().int().min(1)}).optional()}},async({request_key,story,target})=>{
   if(!validate(story))return error("Roteiro inválido: "+JSON.stringify(validate.errors));
-  const body=JSON.stringify(story);if(new TextEncoder().encode(body).length>512000)return error("Roteiro excede 512 KB");
+  if(target&&!story.creative)return error("Revisão exige direção criativa completa.");
+  const body=JSON.stringify(target?{story,target}:story);if(new TextEncoder().encode(body).length>512000)return error("Roteiro excede 512 KB");
   const existing=await env.DB.prepare("SELECT id,status,story FROM jobs WHERE request_key=?").bind(request_key).first<{id:string;status:string;story:string}>();
   if(existing){if(existing.story!==body)return error("request_key já usada com outro roteiro");return result({id:existing.id,status:existing.status});}
   const id=crypto.randomUUID();
@@ -30,6 +31,11 @@ function server(env:Env){
   const row=await env.DB.prepare("SELECT id,status,story FROM jobs WHERE request_key=?").bind(request_key).first<{id:string;status:string;story:string}>();
   if(!row||row.story!==body)return error("request_key já usada com outro roteiro");
   return result({id:row.id,status:row.status});
+ });
+ s.registerTool("get_story_memory",{description:"Memória de roteiros enviados pelo MCP (até 50), para evitar repetir ideias. Não inclui projetos exclusivamente locais. Consulte antes de criar.",inputSchema:{limit:z.number().int().min(1).max(50).optional()}},async({limit})=>{
+  const rows=await env.DB.prepare("SELECT id,story,status,project_id FROM jobs WHERE status IN ('pending','imported') ORDER BY created_at DESC LIMIT ?").bind(limit??20).all<{id:string;story:string;status:string;project_id:string|null}>();
+  const entries=rows.results.map(r=>{const data=JSON.parse(r.story);const story=data.target?data.story:data;return {id:r.id,project_id:r.project_id,status:r.status,title:story.title,rule:story.rule,new_rule:story.new_rule,synopsis:story.synopsis};});
+  return result({entries,scope:"Roteiros enviados pelo MCP"});
  });
  s.registerTool("get_story_status",{description:"Consulta status de importação de um roteiro.",inputSchema:{id:z.string().uuid()}},async({id})=>{
   const row=await env.DB.prepare("SELECT id,status,project_id,error,updated_at FROM jobs WHERE id=?").bind(id).first();
@@ -52,7 +58,7 @@ export default {async fetch(req:Request,env:Env):Promise<Response>{
  if(!await authorized(req,env.WORKER_TOKEN))return json({error:"Unauthorized"},401);
  if(path==="/worker/jobs"&&req.method==="GET"){
   const rows=await env.DB.prepare("SELECT id,story FROM jobs WHERE status='pending' ORDER BY created_at LIMIT 10").all<{id:string;story:string}>();
-  return json({jobs:rows.results.map(r=>({id:r.id,story:JSON.parse(r.story)}))});
+  return json({jobs:rows.results.map(r=>{const data=JSON.parse(r.story);return data.target?{id:r.id,...data}:{id:r.id,story:data}})});
  }
  if(path==="/worker/ack"&&req.method==="POST"){
   const shape=z.object({id:z.string().uuid(),status:z.enum(["imported","rejected"]),project_id:z.string().uuid().optional(),error:z.string().max(500).optional()});
@@ -67,3 +73,4 @@ export default {async fetch(req:Request,env:Env):Promise<Response>{
  }
  return json({error:"Not found"},404);
 }};
+
