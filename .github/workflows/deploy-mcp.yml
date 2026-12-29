@@ -43,7 +43,7 @@ jobs:
           chmod 600 "$secret_file"
           trap 'rm -f "$secret_file"' EXIT
           node -e 'const fs=require("node:fs");fs.writeFileSync(process.argv[1],JSON.stringify({MCP_TOKEN:process.env.MCP_TOKEN,WORKER_TOKEN:process.env.WORKER_TOKEN}))' "$secret_file"
-          npx wrangler d1 migrations apply novela-ai-mcp --remote
+          npx wrangler d1 migrations apply novela-ai-db --remote
           npx wrangler deploy --secrets-file "$secret_file"
       - name: Verify public health, authenticated queue and MCP tools
         env:
