@@ -33,6 +33,58 @@ class ProductionTests(unittest.TestCase):
     def authorize(self,j):
         q=self.get(j)["quote"];self.assertIsNotNone(q)
         r=self.action(j,"approve_voice",quote_id=q["id"],confirm_paid=True);self.assertEqual(r.status_code,200,r.text)
+    def test_live_quote_and_voice_progress(self):
+        p=self.project();j=self.create(p,"voice_only")
+        initial=self.get(j)["steps"];self.assertEqual(initial["preflight"]["state"],"waiting")
+        self.assertEqual(initial["voice"]["state"],"pending")
+        observed=[]
+        estimate=self.fake.estimate
+        async def tracked_estimate(payload):
+            stage=self.s.view(self.s.raw(j))["steps"]["voice"];observed.append(stage)
+            return await estimate(payload)
+        self.fake.estimate=tracked_estimate;self.tick()
+        self.assertEqual(len(observed),11)
+        self.assertEqual(observed[0]["done"],0)
+        self.assertEqual(observed[-1]["done"],10)
+        self.assertTrue(all(v["total"]==11 and v["unit"]=="estimativas" for v in observed))
+        waiting=self.get(j)["steps"]["voice"];self.assertEqual(waiting["state"],"waiting")
+        self.assertEqual(waiting["done"],0);self.assertEqual(waiting["unit"],"falas")
+        self.authorize(j)
+        synthesis=self.fake.synthesize;live=[]
+        async def tracked_synthesize(payload):
+            live.append(self.s.view(self.s.raw(j))["steps"]["voice"])
+            return await synthesis(payload)
+        self.fake.synthesize=tracked_synthesize;self.tick()
+        self.assertEqual([v["done"] for v in live],list(range(11)))
+        self.assertTrue(all(v["state"]=="active" and v["total"]==11 for v in live))
+        steps=self.get(j)["steps"];self.assertEqual(steps["voice"]["percent"],100)
+        self.assertEqual(steps["sound"]["state"],"skipped")
+    def test_child_progress_uses_logs_and_retains_failure_progress(self):
+        p=self.project();j=self.create(p)
+        vid=str(uuid.uuid4());root=self.s.visual.jobdir(vid);root.mkdir()
+        (root/"plan.json").write_text(json.dumps({"frame_end":100,"scenes":[{"frame_start":1,"frame_end":50},{"frame_start":51,"frame_end":100}]}))
+        (root/"render.log").write_text("NOVELA_FRAME_RENDERED 60\n")
+        with self.app.state.store.connect() as db:
+            db.execute("INSERT INTO visual_jobs VALUES(?,?,?,?,?,?,?,?,?,NULL)",(vid,p["id"],"x","movie",None,"draft","running",utc(),utc()))
+        self.s.change(j,status="rendering",stage="render",visual_job_id=vid)
+        render=self.get(j)["steps"]["render"];self.assertEqual(render["percent"],60)
+        self.assertEqual(render["done"],60);self.assertEqual(render["total"],100)
+        self.assertIn("2/2",render["detail"])
+        self.s.visual.set_status(vid,"failed","erro");self.s.pause(j,"erro")
+        render=self.get(j)["steps"]["render"];self.assertEqual(render["state"],"paused")
+        self.assertEqual(render["percent"],60)
+        (root/"concat.txt").write_text("file shot_000.mp4")
+        self.assertEqual(self.get(j)["steps"]["render"]["percent"],99)
+        aid=str(uuid.uuid4());aroot=self.s.assembly.jobdir(aid);aroot.mkdir()
+        (aroot/"manifest.json").write_text(json.dumps({"timeline":{"duration_ms":10000,"frame_end":240,"fps":24}}))
+        (aroot/"assembly.log").write_text("out_time_us=2500000\nprogress=continue\n")
+        with self.app.state.store.connect() as db:
+            db.execute("INSERT INTO assembly_jobs VALUES(?,?,?,?,?,?,?,NULL)",(aid,p["id"],"x",vid,"running",utc(),utc()))
+        self.s.change(j,status="assembling",stage="assembly",assembly_job_id=aid)
+        assembly=self.get(j)["steps"]["assembly"];self.assertEqual(assembly["percent"],25)
+        self.assertEqual(assembly["done"],2.5);self.assertEqual(assembly["total"],10)
+        self.s.change(j,status="completed",stage="done")
+        self.assertEqual(self.get(j)["steps"]["done"]["percent"],100)
     def test_paid_gate_queue_and_sound(self):
         p=self.project();j=self.create(p);self.tick()
         self.assertEqual(self.get(j)["status"],"awaiting_voice");self.assertEqual(self.fake.paid,[])

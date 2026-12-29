@@ -570,7 +570,13 @@ def configure_video(scene):
 def video(scene,path):
     configure_video(scene)
     scene.render.filepath=str(path);scene.render.use_file_extension=True
-    bpy.context.window.scene=scene;bpy.ops.render.render(animation=True,scene=scene.name)
+    def report_frame(render_scene,*args):
+        print(f"NOVELA_FRAME_RENDERED {render_scene.frame_current}",flush=True)
+    bpy.app.handlers.render_post.append(report_frame)
+    try:
+        bpy.context.window.scene=scene;bpy.ops.render.render(animation=True,scene=scene.name)
+    finally:
+        bpy.app.handlers.render_post.remove(report_frame)
     matches=list(path.parent.glob(path.name+"*.mp4"))
     if path.with_suffix(".mp4") not in matches:
         if len(matches)!=1:raise RuntimeError("Expected one video output")

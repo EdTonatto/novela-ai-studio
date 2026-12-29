@@ -271,13 +271,34 @@ class VoiceService:
             else:entry["error"]="Defina a voz do personagem."
             lines.append(entry)
         return {"revision":p["revision"],"mode":story.voice_mode,"profiles":profiles,"lines":lines,"history":history}
-    async def quote(self,id,req):
+    def production_progress(self,id):
+        """Count only ready WAVs that match the current line, voice and settings."""
+        _,story=self.project(id);profiles=self.profiles(id);lines=self.lines(story)
+        signatures={}
+        for key,(scene,line) in lines.items():
+            profile=profiles.get(line.character_id)
+            if not profile:continue
+            try:
+                spec=self.spec(id,story,key,scene,line,profile,self.choose(story,profile,"auto"))
+                signatures[spec["signature"]]=key
+            except ValueError:continue
+        ready=set();generating=set()
+        with self.store.connect() as db:
+            for row in db.execute("SELECT id,signature,status FROM voice_clips WHERE project_id=? AND status IN ('ready','generating')",(id,)):
+                key=signatures.get(row["signature"])
+                if key is None:continue
+                if row["status"]=="ready" and self.clip_path(row["id"]).is_file():ready.add(key)
+                elif row["status"]=="generating":generating.add(key)
+        return {"done":len(ready),"total":len(lines),"generating":len(generating-ready)}
+    async def quote(self,id,req,on_progress=None):
         p,story=self.project(id)
         if p["revision"]!=req.revision:raise HTTPException(409,"Roteiro alterado. Recarregue.")
         profiles=self.profiles(id);lines=self.lines(story);keys=req.line_keys if req.line_keys is not None else list(lines)
         if not keys or len(keys)>300 or len(set(keys))!=len(keys):raise HTTPException(400,"Selecione de 1 a 300 falas distintas.")
         if req.model=="both" and len(keys)>1:raise HTTPException(400,"A/B deve comparar uma fala por vez.")
         items=[]
+        total=len(keys)*(2 if req.model=="both" else 1)
+        if on_progress:on_progress(0,total)
         for key in keys:
             if key not in lines:raise HTTPException(400,"Fala não encontrada.")
             scene,line=lines[key];profile=profiles.get(line.character_id)
@@ -295,6 +316,7 @@ class VoiceService:
                     except EstimateUnavailable:
                         spec["cost"]={"amount":None,"unit":None}
                 spec["regenerate"]=req.regenerate;items.append(spec)
+                if on_progress:on_progress(len(items),total)
         qid=str(uuid.uuid4());expires=time.time()+600
         with self.store.connect() as db:
             db.execute("DELETE FROM voice_quotes WHERE expires<?",(time.time(),))

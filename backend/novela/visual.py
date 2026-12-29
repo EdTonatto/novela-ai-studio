@@ -235,17 +235,31 @@ class VisualService:
         return self.job_view(dict(r))
     def job_view(self,r):
         r["progress"]=100 if r["status"]=="ready" else None
-        if r["status"]=="running" and r["kind"] in ("scene","movie"):
+        r["progress_detail"]="Render concluído" if r["status"]=="ready" else "Preparando cenas no Blender"
+        r["frames_done"]=None;r["frames_total"]=None
+        if r["kind"] in ("scene","movie"):
             root=self.jobdir(r["id"]);log=root/"render.log"
             try:
                 plan=json.loads((root/"plan.json").read_text(encoding="utf8"))
                 selected=next((s for s in plan["scenes"] if s["id"]==r["scene_id"]),None) if r["kind"]=="scene" else None
                 a,b=(selected["frame_start"],selected["frame_end"]) if selected else (1,plan["frame_end"])
-                with log.open("rb") as f:
-                    f.seek(max(0,log.stat().st_size-32768));tail=f.read().decode(errors="replace")
-                frames=re.findall(r"Append frame (\d+)",tail)
-                if frames:r["progress"]=min(99,max(0,round((int(frames[-1])-a+1)*100/max(1,b-a+1))))
-            except (OSError,ValueError,KeyError):pass
+                total=max(1,b-a+1);r["frames_total"]=total
+                if r["status"]=="ready":r["frames_done"]=total
+                elif r["kind"]=="movie" and (root/"concat.txt").is_file():
+                    r.update(progress=99,frames_done=total,progress_detail="Juntando cenas com FFmpeg")
+                elif log.is_file():
+                    with log.open("rb") as f:
+                        f.seek(max(0,log.stat().st_size-131072));tail=f.read().decode(errors="replace")
+                    frames=re.findall(r"(?:Append frame |NOVELA_FRAME_RENDERED )(\d+)",tail)
+                    if frames:
+                        last=max(a-1,min(b,max(map(int,frames))));done=last-a+1
+                        r.update(progress=min(99,round(done*100/total)),frames_done=done,progress_detail="Renderizando frames no Blender")
+                        if r["kind"]=="movie":
+                            scenes=plan.get("scenes",[])
+                            active=next((i for i,s in enumerate(scenes,1) if s["frame_start"]<=last<=s["frame_end"]),None)
+                            if active:r["progress_detail"]=f"Renderizando cena {active}/{len(scenes)}"
+                    else:r["frames_done"]=0
+            except (OSError,ValueError,KeyError,TypeError):pass
         return r
     def list(self,id):
         self.timeline.voice.project(id)

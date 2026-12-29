@@ -16,6 +16,7 @@ from .sound import SoundUpdate
 
 log=logging.getLogger(__name__)
 TERMINAL={"completed","cancelled"}
+STAGES=("preflight","voice","sound","render","assembly","done")
 ACTIVE={"queued","quoting","voice_queued","voicing","rendering","assembling","preparing"}
 class ProductionRequest(BaseModel):
     model_config=ConfigDict(extra="forbid")
@@ -36,6 +37,7 @@ class ProductionService:
     def __init__(self,store,voice,timeline,visual,assembly,intelligence):
         self.store,self.voice,self.timeline,self.visual,self.assembly,self.intelligence=store,voice,timeline,visual,assembly,intelligence
         self.sound=assembly.sound
+        self.quote_progress={}
         with store.connect() as db:
             db.executescript("""
             CREATE TABLE IF NOT EXISTS production_jobs(
@@ -66,17 +68,61 @@ class ProductionService:
     def unestimated_costs(self,pid):
         with self.store.connect() as db:
             return {r["status"]:r["n"] for r in db.execute("SELECT status,COUNT(*) AS n FROM voice_clips WHERE project_id=? AND cost IS NULL GROUP BY status",(pid,))}
+    def steps(self,r,visual=None,assembly=None):
+        """Read real work units; unknown durations remain indeterminate."""
+        stage,status=r["stage"],r["status"]
+        index=STAGES.index(stage) if stage in STAGES else 0
+        steps={}
+        for i,name in enumerate(STAGES):
+            state="done" if i<index or status=="completed" else "pending"
+            if i==index and status!="completed":
+                state=("paused" if status=="paused" else "cancelled" if status=="cancelled" else
+                       "waiting" if status in ("awaiting_voice","awaiting_sound","queued","voice_queued") else "active")
+            steps[name]={"state":state,"percent":100 if state=="done" else 0 if state=="pending" else None,"detail":None,"done":None,"total":None,"unit":None}
+        def update(name,percent,detail,done=None,total=None,unit=None):
+            steps[name].update(percent=percent,detail=detail,done=done,total=total,unit=unit)
+        if stage=="preflight":
+            update("preflight",None,"Verificando ferramentas, roteiro e vozes" if status=="preparing" else "Aguardando preparação" if status=="queued" else "Preparação interrompida")
+        if r["settings"]["sound_mode"]=="voice_only" and index>=STAGES.index("sound"):
+            steps["sound"].update(state="skipped",percent=None,detail="Somente narração")
+        if stage=="voice" and r["current_revision"]==r["revision"]:
+            if status=="quoting":
+                done,total=self.quote_progress.get(r["id"],(0,0))
+                update("voice",round(100*done/total) if total else None,"Consultando estimativas HeyGen",done if total else None,total or None,"estimativas")
+            else:
+                try:
+                    v=self.voice.production_progress(r["project_id"])
+                    d,t=v["done"],v["total"]
+                    detail="Aguardando autorização" if status=="awaiting_voice" else "Geração de voz autorizada" if status=="voice_queued" else "Gerando fala no HeyGen" if v["generating"] else "Áudios validados em cache"
+                    if status in ("paused","cancelled"):detail="Áudios concluídos antes da interrupção"
+                    update("voice",round(100*d/t) if t else None,detail,d,t,"falas")
+                except (HTTPException,OSError,ValueError):pass
+        if stage=="sound" and steps["sound"]["state"]!="skipped":
+            update("sound",None,"Aguardando aprovação da direção sonora" if status=="awaiting_sound" else "Preparando timeline, trilhas e efeitos")
+        if stage=="render" and visual:
+            update("render",visual.get("progress"),visual.get("progress_detail") or "Preparando cenas no Blender",visual.get("frames_done"),visual.get("frames_total"),"frames")
+        elif stage=="render":
+            update("render",None,"Aguardando renderizador local")
+        if stage=="assembly" and assembly:
+            update("assembly",assembly.get("progress"),assembly.get("progress_detail") or "Preparando áudio e legendas",assembly.get("seconds_done"),assembly.get("seconds_total"),"s")
+        elif stage=="assembly":
+            update("assembly",None,"Aguardando montagem local")
+        if status=="completed":steps["done"]["detail"]="Vídeo final verificado"
+        return steps
     def view(self,r):
         r=dict(r);p=self.store.get(r["project_id"])
         r["title"]=p["story"]["title"] if p else "Projeto indisponível"
         r["current_revision"]=p["revision"] if p else None
         for k in ("settings","quote","approved_quotes"):r[k]=json.loads(r[k]) if r[k] else None
         r["cancel_requested"]=bool(r["cancel_requested"]);r["project_estimated_cost"]=self.costs(r["project_id"]);r["project_unestimated_calls"]=self.unestimated_costs(r["project_id"])
-        r["child_progress"]=None
+        r["child_progress"]=None;visual=None;assembly=None
         try:
-            if r["status"]=="rendering":r["child_progress"]=self.visual.get(r["project_id"],r["visual_job_id"])["progress"]
-            if r["status"]=="assembling":r["child_progress"]=self.assembly.get(r["project_id"],r["assembly_job_id"])["progress"]
+            if r["stage"]=="render" and r["visual_job_id"] and r["status"]!="queued":
+                visual=self.visual.get(r["project_id"],r["visual_job_id"]);r["child_progress"]=visual["progress"]
+            if r["stage"]=="assembly" and r["assembly_job_id"] and r["status"]!="queued":
+                assembly=self.assembly.get(r["project_id"],r["assembly_job_id"]);r["child_progress"]=assembly["progress"]
         except HTTPException:pass
+        r["steps"]=self.steps(r,visual,assembly)
         r["download_available"]=bool(r["status"]=="completed" and r["assembly_job_id"] and (self.assembly.jobdir(r["assembly_job_id"])/"final.mp4").is_file())
         return r
     def list(self):
@@ -150,6 +196,7 @@ class ProductionService:
         if not t["render_ready"]:raise HTTPException(400,"Timeline não pronta: "+"; ".join(t["blockers"]))
         return t
     def prepared(self,j):
+        self.change(j["id"],status="preparing",stage="sound")
         pid=j["project_id"];cfg=json.loads(j["settings"]);t=self.ready_timeline(j)
         v=self.visual.plan(pid)
         if v["timeline_id"]!=t["plan_id"]:raise HTTPException(409,"Timeline mudou durante a preparação.")
@@ -229,15 +276,19 @@ class ProductionService:
                 self.current(j);self.prepared(self.raw(jid));return
             if j["stage"]=="render":self.render(j);return
             if j["stage"]=="assembly":self.assemble(j);return
+            self.change(jid,status="preparing",stage="preflight")
             p=self.current(j);creative=p["story"].get("creative")
             if creative and creative["mode"]=="auto" and self.intelligence.state(pid)["effective_approved"]:
                 if not all(shutil.which(x) for x in ("blender","ffmpeg","ffprobe")):raise HTTPException(503,"Instale Blender, FFmpeg e FFprobe antes de produzir.")
                 if self.voice.provider.configured:await self.voice.auto_cast(pid,j["revision"])
+            if self.cancelled(jid):self.cancel_now(jid);return
             v=self.preflight(j)
             if all(l["clip"] and l["clip"]["audio_available"] for l in v["lines"]):self.prepared(j);return
             if not self.voice.provider.configured:raise HTTPException(400,"Configure HeyGen na aba Vozes.")
             self.change(jid,status="quoting",stage="voice")
-            quote=await self.voice.quote(pid,QuoteRequest(revision=j["revision"]))
+            try:
+                quote=await self.voice.quote(pid,QuoteRequest(revision=j["revision"]),on_progress=lambda done,total:self.quote_progress.__setitem__(jid,(done,total)))
+            finally:self.quote_progress.pop(jid,None)
             if self.cancelled(jid):self.cancel_now(jid);return
             self.current(j)
             self.change(jid,status="awaiting_voice",quote=json.dumps(quote),error=None)

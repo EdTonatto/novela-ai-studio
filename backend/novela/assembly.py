@@ -252,15 +252,24 @@ class AssemblyService:
         return self.job_view(dict(r))
     def job_view(self,r):
         r["progress"]=100 if r["status"]=="ready" else None
-        if r["status"]=="running":
-            root=self.jobdir(r["id"])
-            try:
-                manifest=json.loads((root/"manifest.json").read_text(encoding="utf8"))
-                log=root/"assembly.log"
-                with log.open("rb") as f:f.seek(max(0,log.stat().st_size-16384));tail=f.read().decode(errors="replace")
-                values=re.findall(r"out_time_us=(\d+)",tail)
-                if values:r["progress"]=min(99,round(int(values[-1])/10000/secs(manifest["timeline"])))
-            except (OSError,ValueError,KeyError):pass
+        r["progress_detail"]="Vídeo final verificado" if r["status"]=="ready" else "Preparando áudio e legendas"
+        r["seconds_done"]=None;r["seconds_total"]=None
+        root=self.jobdir(r["id"])
+        try:
+            manifest=json.loads((root/"manifest.json").read_text(encoding="utf8"))
+            duration=secs(manifest["timeline"])
+            if duration>0:
+                r["seconds_total"]=round(duration,1)
+                if r["status"]=="ready":r["seconds_done"]=r["seconds_total"]
+                elif (root/"assembly.log").is_file():
+                    log=root/"assembly.log"
+                    with log.open("rb") as f:f.seek(max(0,log.stat().st_size-65536));tail=f.read().decode(errors="replace")
+                    values=re.findall(r"out_time_us=(\d+)",tail)
+                    if values:
+                        encoded=min(duration,max(map(int,values))/1_000_000)
+                        r.update(progress=min(99,round(encoded/duration*100)),seconds_done=round(encoded,1),progress_detail="Verificando MP4 final" if "progress=end" in tail else "Mixando som, legendas e codificando vídeo")
+                    else:r["progress_detail"]="Iniciando FFmpeg"
+        except (OSError,ValueError,KeyError,TypeError):pass
         return r
     def list(self,id):
         self.timeline.voice.project(id)
